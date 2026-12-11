@@ -1,9 +1,12 @@
 // ==UserScript==
 // @name         Handlers Helper
 // @namespace    https://github.com/KenShinNguyen/FirefoxTweaksVN
-// @version      3.10.0
+// @version      3.11.0
 // @description  Gesture helper for protocol_hook.lua / mpv
 // @author       KenShinNguyen
+// @homepageURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/tree/main/userscript
+// @downloadURL  https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/Handlers%20Helper.user.js
+// @updateURL    https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/Handlers%20Helper.user.js
 // @match        *://*/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -21,7 +24,8 @@
 //
 // A label follows the cursor while dragging and names the app the drop would reach. No label means
 // the drop would do nothing, so a gesture can be called off by coming back to where it started
-// instead of by guessing. "Gesture Hint" turns it off.
+// instead of by guessing. "Gesture Hint" turns it off. Esc while dragging, a drop into a text field and
+// a drop outside the window (tab bar, desktop, another app) send nothing.
 //
 // The collected links are only unhighlighted once a batch is sent, so a right-click hold on an
 // already collected link removes it again. A press that starts moving is not a hold, which leaves
@@ -336,7 +340,7 @@ function livechatopener(url) {
   } else if (hostnameMatches(host, 'twitch.tv')) {
     var channel = nurl.pathname.split('/').filter(Boolean)[0];
     if (channel) {
-      popout('https://www.twitch.tv/popout/' + channel + '/chat?popout=');
+      popout('https://www.twitch.tv/popout/' + encodeURIComponent(channel) + '/chat?popout=');
     }
   } else if (hostnameMatches(host, 'nimo.tv')) {
     var player = null;
@@ -354,12 +358,23 @@ function livechatopener(url) {
 // ---------------------------------------------------------------- protocol engine
 
 // protocol_hook.lua splits the payload on whitespace, so a URL carrying a literal space would
-// arrive as two broken ones. The browser hands these over encoded already; a src attribute
-// written by hand is the exception this covers.
+// arrive as two broken ones. Its safe_url() also refuses the whole handover over any of
+// " < > \ ^ ` { } | or a control character, and a browser leaves | ^ { } \ unencoded in a query
+// string or a fragment. Percent-encoding them means the same URL to the server and gets past it.
+const UNSAFE_URL_CHARS = /[\s"<>\\^`{}|\x00-\x1f\x7f]/g;
+
+function safeUrl(link) {
+  return String(link).replace(UNSAFE_URL_CHARS, encodeURIComponent);
+}
+
 function packUrls(urls) {
-  return urls.map(function(link) {
-    return link.replace(/[ \t\n\r\f\v]/g, encodeURIComponent);
-  }).join(' ');
+  return urls.map(safeUrl).join(' ');
+}
+
+// A Referer never carries the fragment, and a hash-routed page (#/watch?x={...}) is where the
+// characters protocol_hook refuses usually come from.
+function refererUrl() {
+  return safeUrl(location.href.replace(/#.*$/, ''));
 }
 
 function EA(source, type) {
@@ -419,7 +434,7 @@ function EA(source, type) {
   }
 
   // protocol_hook.lua reads the query after the last slash.
-  var query = ['referer=' + GM_btoaUrl(location.href)];
+  var query = ['referer=' + GM_btoaUrl(refererUrl())];
   if (hls === true) {
     query.push('hls=1');
   }
@@ -571,7 +586,7 @@ function updateHint(x, y) {
   if (!config.hint || !dragOrigin) {
     return;
   }
-  var app = dragOrigin.sendable ? appForDirection(getDirection(dragOrigin.x, dragOrigin.y, x, y)) : '';
+  var app = dragOrigin.sendable && !outsideWindow(x, y) ? appForDirection(getDirection(dragOrigin.x, dragOrigin.y, x, y)) : '';
   if (!app) {
     hideHint();
     return;
@@ -594,20 +609,66 @@ document.addEventListener('dragstart', function(e) {
 
 // 'drag' fires on the element the gesture started from and 'dragover' on whatever the cursor is
 // over: together they keep the label up to date without the script ever accepting the drop, which
-// it must not do or the page below would stop seeing its own drags.
+// it must not do or the page below would stop seeing its own drags. Firefox reports 'drag' at 0,0
+// instead of a position, and taking that at its word took the label down and put it back up on
+// every other event.
 function onDragMove(e) {
+  if (e.clientX === 0 && e.clientY === 0) {
+    return;
+  }
   updateHint(e.clientX, e.clientY);
 }
 
-document.addEventListener('drag', onDragMove, true);
-document.addEventListener('dragover', onDragMove, true);
-document.addEventListener('drop', hideHint, true);
+// The top frame's window is the whole page, so a position outside it is the tab bar, the desktop
+// or another app, which is not a direction. A subframe is left alone: a gesture started on a small
+// embedded player has to be able to leave the frame to get past the dead zone at all.
+function outsideWindow(x, y) {
+  return isTopFrame && (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight);
+}
+
+document.addEventListener('dragleave', function(e) {
+  if (!e.relatedTarget && (outsideWindow(e.clientX, e.clientY) || (e.clientX === 0 && e.clientY === 0))) {
+    hideHint();
+  }
+}, true);
+
+// A drop that lands in a text field is the user pasting the link there, not a gesture.
+function isEditable(node) {
+  for (; node && node.nodeType !== 9; node = node.parentNode || node.host) {
+    if (node.nodeType !== 1) {
+      continue;
+    }
+    var tag = String(node.tagName).toLowerCase();
+    if (tag === 'textarea' || tag === 'input' || node.isContentEditable) {
+      return true;
+    }
+  }
+  return false;
+}
+
+document.addEventListener('drop', function(e) {
+  hideHint();
+  if (dragOrigin && isEditable(eventPath(e)[0])) {
+    log('dropped into a text field');
+    dragOrigin.consumed = true;
+  }
+}, true);
 
 document.addEventListener('dragend', function(e) {
   hideHint();
   var origin = dragOrigin;
   dragOrigin = null;
-  if (!origin) {
+  if (!origin || origin.consumed) {
+    return;
+  }
+  // Esc ends a drag with an ordinary dragend at wherever the cursor was, which would otherwise
+  // still send. Only Firefox says the drag was called off.
+  if (e.dataTransfer && e.dataTransfer.mozUserCancelled) {
+    log('drag cancelled with Esc');
+    return;
+  }
+  if (outsideWindow(e.clientX, e.clientY)) {
+    log('dropped outside the window');
     return;
   }
   var direction = getDirection(origin.x, origin.y, e.clientX, e.clientY);
