@@ -6,221 +6,240 @@
 // @grant       GM_getValue
 // @grant       GM_setValue
 // @grant       GM_registerMenuCommand
+// @grant       GM_unregisterMenuCommand
+// @grant       GM_addValueChangeListener
 // @grant       unsafeWindow
-// @version     1.5
+// @version     1.6.0
 // @author      -
-// @description Rejects serviceWorker registration everywhere, except on the hosts you opt out of.
+// @description Block new Service Workers and unregister existing ones, with per-host exceptions.
+// @description:vi Chặn đăng ký Service Worker mới và gỡ đăng ký cũ, trừ các tên miền bạn cho phép.
+// @homepageURL https://github.com/KenShinNguyen/FirefoxTweaksVN
+// @supportURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/issues
+// @downloadURL https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/rejectserviceWorkerAuto.user.js
+// @updateURL   https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/rejectserviceWorkerAuto.user.js
 // ==/UserScript==
 
-var DEBUG = false;
-var UNREGISTER_EXISTING = true; // Also drop workers that were registered before this script was installed
-var RELOAD_WHEN_CONTROLLED = false; // Reload by itself when a dropped worker is still controlling the page
-var name = 'rejectserviceWorkerAuto';
-var prefix = "autoinject" + name;
-var mark = "__" + name + "__";
-var host = location.hostname;
-var isTopFrame = window.self === window.top;
-var injectedStatus = false;
-var hostarray = [];
-// Firefox runs the script in a sandbox, so patching our own `window` would only be visible to us.
-var pageWindow = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
-var nativeRegister = null;
-var blockedRegister = null;
+(() => {
+  'use strict';
 
-function log() {
-    if (DEBUG) console.log.apply(console, [name].concat([].slice.call(arguments)));
-}
+  const DEBUG = false;
+  const UNREGISTER_EXISTING = true;
+  const RELOAD_WHEN_CONTROLLED = false; // Reloading may discard unsaved work.
+  const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const host = location.hostname;
+  const topFrame = window.self === window.top;
+  const key = 'autoinjectrejectserviceWorkerAuto'; // Keep the existing JSON exception list.
+  const mark = '__rejectserviceWorkerAuto__';
+  const log = (...args) => { if (DEBUG) console.debug('[rejectserviceWorkerAuto]', ...args); };
 
-// null on insecure origins and in browsers without serviceWorker support: nothing to block there.
-function serviceWorkerPrototype() {
+  let proto;
+  try {
+    proto = page.ServiceWorkerContainer?.prototype;
+    if (!host || typeof proto?.register !== 'function' || page[mark]) return;
+  } catch (error) {
+    log(error);
+    return;
+  }
+
+  // Read synchronously at document-start, before the site's first register() call.
+  function parseHosts(raw) {
+    let list;
     try {
-        var container = pageWindow.ServiceWorkerContainer;
-        return (container && container.prototype && container.prototype.register) ? container.prototype : null;
-    } catch (err) {
-        return null;
+      list = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch (error) {
+      log('Invalid exception list', error);
     }
-}
+    return new Set(Array.isArray(list) ? list.filter(item => typeof item === 'string') : []);
+  }
 
-function serviceWorkerContainer() {
+  function readHosts() {
+    return parseHosts(GM_getValue(key, '[]'));
+  }
+
+  let allowed = false;
+  try {
+    allowed = readHosts().has(host);
+  } catch (error) {
+    log('Cannot read settings', error);
+  }
+
+  let patch = null;
+  let reloadNeeded = false;
+
+  // Use the page's Promise and DOMException so instanceof checks work in Firefox.
+  function register(scriptURL) {
+    const message = 'Service Worker registration is disabled on this host.';
+    let error;
     try {
-        return pageWindow.navigator.serviceWorker || null;
-    } catch (err) {
-        return null;
+      error = new page.DOMException(message, 'SecurityError');
+    } catch {
+      error = new Error(message);
+      error.name = 'SecurityError';
     }
-}
+    return (page.Promise || Promise).reject(error);
+  }
 
-// Browsers reject with a SecurityError DOMException when serviceWorkers are turned off,
-// so sites that inspect err.name keep working instead of choking on a bare string.
-function rejection() {
-    var message = "This method is not allowed!";
-    var error;
+  function owns(current) {
+    return current !== null && current === patch && proto.register === current.blocked;
+  }
+
+  function inject(cleanup = UNREGISTER_EXISTING) {
+    if (patch) return owns(patch);
     try {
-        error = new pageWindow.DOMException(message, "SecurityError");
-    } catch (err) {
-        error = new Error(message);
+      if (page[mark]) return false;
+      const original = Object.getOwnPropertyDescriptor(proto, 'register');
+      if (typeof original?.value !== 'function') return false;
+      const blocked = typeof exportFunction === 'function' ? exportFunction(register, page) : register;
+
+      // Claim the page first. A failed marker write must never leave an orphaned patch.
+      Object.defineProperty(page, mark, { value: blocked, configurable: true });
+      try {
+        Object.defineProperty(proto, 'register', { ...original, value: blocked });
+      } catch (error) {
+        delete page[mark];
+        throw error;
+      }
+      patch = { original, blocked };
+    } catch (error) {
+      log('Cannot block register', error);
+      return false;
     }
-    try {
-        return pageWindow.Promise.reject(error);
-    } catch (err) {
-        return Promise.reject(error);
-    }
-}
-
-function register() {
-    return rejection();
-}
-
-// Non-null while a worker is still serving this page: unregistering does not evict it,
-// the page stays controlled until it navigates away or reloads.
-function controller() {
-    var container = serviceWorkerContainer();
-    return (container && container.controller) ? container.controller : null;
-}
-
-// Resolves to true when at least one registration was actually dropped.
-function unregisterExisting() {
-    var container = serviceWorkerContainer();
-    if (!container || typeof container.getRegistrations !== 'function') return Promise.resolve(false);
-    return container.getRegistrations().then(function (registrations) {
-        var pending = [];
-        for (var i = 0; i < registrations.length; i++) {
-            pending.push(registrations[i].unregister());
-        }
-        return Promise.all(pending);
-    }).then(function (dropped) {
-        if (dropped.length) log("dropped", dropped.length, "registration(s) on", host);
-        return dropped.length > 0;
-    }, function (err) {
-        log("could not drop existing registrations", err);
-        return false;
-    });
-}
-
-// One reload per tab. Without the marker a site that keeps handing us a controller
-// (or a storage-less origin) would have us reloading in a loop.
-function reloadOnce() {
-    try {
-        if (pageWindow.sessionStorage.getItem(mark)) return false;
-        pageWindow.sessionStorage.setItem(mark, "1");
-    } catch (err) {
-        log("no sessionStorage to guard the reload, skipping it", err);
-        return false;
-    }
-    location.reload();
+    if (cleanup) unregisterExisting(patch);
     return true;
-}
+  }
 
-function dropController() {
-    if (controller() === null) return;
-    if (RELOAD_WHEN_CONTROLLED) {
-        if (!reloadOnce()) log("worker still controls this page, reload skipped");
-    } else if (isTopFrame) {
-        addMenu("Reload without serviceWorker", function () { location.reload(); });
+  function restore() {
+    if (!patch) return;
+    // A later wrapper belongs to its installer. Never overwrite it on opt-out.
+    if (owns(patch)) {
+      try {
+        Object.defineProperty(proto, 'register', patch.original);
+      } catch (error) {
+        log('Cannot restore register', error);
+        return;
+      }
     }
-}
+    if (page[mark] === patch.blocked) Reflect.deleteProperty(page, mark);
+    patch = null;
+    reloadNeeded = false;
+  }
 
-// Returns true while this copy of the script owns the patch.
-function inject() {
-    //if (window.self !== window.top) return; // Not in frames
-    if (injectedStatus !== false) return true; // Not if already injected
-    var proto = serviceWorkerPrototype();
-    if (!proto) return false;
-    // A second copy of this script must not wrap the first one: it would save our own
-    // blocker as the native method and "restore" it right back on.
-    if (pageWindow[mark]) {
-        log("already blocked by another copy of this script");
-        return false;
-    }
-    // Patch the prototype, not navigator.serviceWorker: an own property on the instance is
-    // bypassed by ServiceWorkerContainer.prototype.register.call(navigator.serviceWorker, ...).
-    var blocked = (typeof exportFunction === 'function') ? exportFunction(register, pageWindow) : register;
+  async function unregisterExisting(current) {
     try {
-        // Whatever sits here now, even another blocker, is what restore() has to give back.
-        nativeRegister = proto.register;
-        proto.register = blocked;
-        pageWindow[mark] = true;
-    } catch (err) {
-        log("could not patch register", err);
-        return false;
+      const container = page.navigator.serviceWorker;
+      if (!container?.getRegistrations) return;
+      const registrations = await container.getRegistrations();
+      // The user may have opted out, even toggled off and back on, while we waited.
+      if (!owns(current)) return;
+      const results = await Promise.allSettled(Array.from(registrations, async registration => {
+        const active = registration.active;
+        const removed = await registration.unregister();
+        return removed ? active : null;
+      }));
+      if (!owns(current)) return;
+      const controller = container.controller;
+      if (!controller) return;
+      // Removing another scope or getting false from unregister() needs no reload.
+      if (!results.some(result => result.status === 'fulfilled' && result.value === controller)) return;
+      if (RELOAD_WHEN_CONTROLLED && reloadOnce()) return;
+      reloadNeeded = true;
+      refreshMenu();
+    } catch (error) {
+      // Sandboxed frames and storage restrictions can deny access synchronously.
+      log('Cannot remove existing Service Workers', error);
     }
-    blockedRegister = proto.register;
-    injectedStatus = true;
-    log("rejecting serviceWorker registration on", host);
-    if (UNREGISTER_EXISTING) {
-        unregisterExisting().then(function (dropped) {
-            if (dropped) dropController();
-        });
-    }
-    return true;
-}
+  }
 
-function restore() {
-    if (injectedStatus === false) return;
-    var proto = serviceWorkerPrototype();
-    if (proto && nativeRegister && proto.register === blockedRegister) {
-        try {
-            proto.register = nativeRegister;
-        } catch (err) {
-            log("could not restore register", err);
-            return;
-        }
-    } else {
-        // Someone patched register after us; handing our copy back would undo their work.
-        log("register is no longer ours, leaving it alone");
-    }
-    injectedStatus = false;
-    blockedRegister = null;
-    nativeRegister = null;
+  function reloadOnce() {
     try {
-        delete pageWindow[mark];
-    } catch (err) {
-        log("could not clear the marker", err);
+      const storage = page.sessionStorage;
+      if (storage.getItem(mark)) return false;
+      storage.setItem(mark, '1');
+      location.reload();
+      return true;
+    } catch (error) {
+      log('Cannot guard reload', error);
+      return false;
     }
-}
+  }
 
-function addHost() {
-    if (hostarray.indexOf(host) > -1) return;
-    hostarray.push(host);
-    GM_setValue(prefix, JSON.stringify(hostarray));
-    restore(); // Applies to this page too, no reload needed
-}
+  function applyAllowed(next) {
+    if (allowed === next) return; // Preserve a temporary block on unrelated list edits.
+    allowed = next;
+    if (allowed) restore();
+    else if (owns(patch)) {
+      // A temporary block just became persistent. Only now clean up shared registrations.
+      if (UNREGISTER_EXISTING) unregisterExisting(patch);
+    } else inject();
+    refreshMenu();
+  }
 
-function removeHost() {
-    var index = hostarray.indexOf(host);
-    if (index > -1) {
-        hostarray.splice(index, 1);
-        GM_setValue(prefix, JSON.stringify(hostarray));
-    }
-    inject();
-}
-
-// This should work in Violentmonkey and Tampermonkey, but unfortunately not Greasemonkey.
-function addMenu(label, action) {
+  function toggleHost() {
     try {
-        GM_registerMenuCommand(label, action);
-    } catch (err) {
-        console.log("Error adding Inject menu items: " + name);
-        console.log(err);
+      // Merge against the latest list so a tab opened earlier keeps other hosts' edits.
+      const hosts = readHosts();
+      if (hosts.has(host)) hosts.delete(host);
+      else hosts.add(host);
+      GM_setValue(key, JSON.stringify([...hosts]));
+      applyAllowed(hosts.has(host));
+    } catch (error) {
+      console.warn('[rejectserviceWorkerAuto] Cannot update exceptions', error);
     }
-}
+  }
 
-try {
-    hostarray = JSON.parse(GM_getValue(prefix, "[]"));
-    if (!Array.isArray(hostarray)) hostarray = [];
-} catch (err) {
-    hostarray = []; // A broken list must not stop us from injecting
-    log("could not read the host list", err);
-}
+  function togglePage() {
+    if (patch) restore();
+    // Unregistering would affect the entire origin, including other tabs.
+    else inject(false);
+    refreshMenu();
+  }
 
-if (hostarray.indexOf(host) > -1) {
-    // Menu commands are per frame, so only the top one would end up with duplicates.
-    if (isTopFrame) {
-        addMenu("Inject " + name, inject);
-        addMenu("Auto-Inject on " + host, removeHost);
+  const menuIds = [];
+  const vi = navigator.language?.startsWith('vi');
+  const label = (en, vn) => vi ? vn : en;
+  let staticMenu = false;
+  let reloadMenuAdded = false;
+
+  function refreshMenu() {
+    if (!topFrame || typeof GM_registerMenuCommand !== 'function') return;
+    try {
+      if (!staticMenu) {
+        for (const id of menuIds.splice(0)) GM_unregisterMenuCommand(id);
+        reloadMenuAdded = false;
+        // A manager without menu removal needs stable labels in both states.
+        const dynamic = typeof GM_unregisterMenuCommand === 'function';
+        const siteAction = allowed ? label('Block', 'Chặn') : label('Allow', 'Cho phép');
+        const pageAction = patch ? label('Pause blocking', 'Tạm ngừng chặn') : label('Block', 'Chặn');
+        menuIds.push(GM_registerMenuCommand(
+          (dynamic ? siteAction : label('Toggle', 'Bật/tắt')) + ' Service Worker · ' + host, toggleHost
+        ));
+        menuIds.push(GM_registerMenuCommand(
+          (dynamic ? pageAction : label('Toggle blocking', 'Bật/tắt chặn')) +
+            label(' on this page only', ' trên trang này'), togglePage
+        ));
+        staticMenu = !dynamic || menuIds.some(id => id == null);
+      }
+      if (reloadNeeded && !reloadMenuAdded) {
+        const title = label('Reload to release current worker', 'Tải lại để ngắt Service Worker hiện tại');
+        menuIds.push(GM_registerMenuCommand(title, () => {
+          if (reloadNeeded && owns(patch)) location.reload();
+        }));
+        reloadMenuAdded = true;
+      }
+    } catch (error) {
+      log('Cannot update menu', error);
     }
-} else {
-    // Nothing patched means nothing of ours to stop: either the origin has no serviceWorker
-    // support, or another copy of the script owns the patch and its own command already works.
-    var owned = inject();
-    if (isTopFrame && owned) addMenu("Stop Auto-Injecting " + name, addHost);
-}
+  }
+
+  if (!allowed && !inject()) return;
+  refreshMenu();
+
+  // Listen in frames too. A top-level menu change should reach same-host players.
+  if (typeof GM_addValueChangeListener === 'function') {
+    try {
+      GM_addValueChangeListener(key, (_key, _old, value) => applyAllowed(parseHosts(value).has(host)));
+    } catch (error) {
+      log('Live settings unavailable', error);
+    }
+  }
+})();
