@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         MPV-M3U8 Video Detector and Downloader
 // @name:en      MPV-M3U8 Video Detector and Downloader
-// @version      1.8.0
+// @version      1.9.0
 // @description     Detect m3u8/DASH playlists, Media Source streams and plain videos on any page. Detected links show up in a draggable panel: click a link to copy it, MPV to play it with the page as Referer, or the arrow to download.
-// @description:en  Automatically detect the m3u8 video of the page and download it completely. Once detected the m3u8 link, it will appear in the upper right corner of the page. Click download to jump to the m3u8 downloader.
+// @description:vi  Nhận diện HLS, DASH, Media Source và video. Sao chép liên kết, mở bằng MPV hoặc tải video từ bảng nổi.
 // @icon         https://tools.thatwind.com/favicon.png
 // @author       -
 // @namespace    https://tools.thatwind.com/
@@ -85,19 +85,25 @@
         async copyText(text) {
             try {
                 await navigator.clipboard.writeText(text);
-                return;
+                return true;
             } catch {
                 // Clipboard API needs a secure context and permission; fall through.
             }
             const host = document.body || document.documentElement;
-            if (!host) return;
+            if (!host) return false;
             const copyFrom = document.createElement("textarea");
             copyFrom.textContent = text;
             host.appendChild(copyFrom);
-            copyFrom.select();
-            document.execCommand('copy');
-            copyFrom.blur();
-            host.removeChild(copyFrom);
+            const previous = document.activeElement;
+            try {
+                copyFrom.select();
+                return document.execCommand("copy");
+            } catch {
+                return false;
+            } finally {
+                copyFrom.remove();
+                previous?.focus({ preventScroll: true });
+            }
         },
         message(text, disappearTime = 5000) {
             const id = "f8243rd238-gm-message-panel";
@@ -137,8 +143,7 @@
         }
     };
 
-
-    if (location.host === "tools.thatwind.com" || location.host === "localhost:3000") {
+    if (location.origin === "https://tools.thatwind.com" && /^\/tool\/m3u8downloader\/?$/.test(location.pathname)) {
         mgmapi.addStyle("#userscript-tip{display:none !important;}");
 
         // 对请求做代理
@@ -151,8 +156,9 @@
                 return response;
             } catch (e) {
                 // 失败请求使用代理
-                if (args.length == 1) {
-                    console.log(`请求代理：${args[0]}`);
+                if (args.length === 1 && typeof args[0] === "string") {
+                    const target = new URL(args[0], location.href);
+                    if (!/^https?:$/.test(target.protocol)) throw e;
                     return await new Promise((resolve, reject) => {
                         let referer = new URLSearchParams(location.hash.slice(1)).get("referer");
                         let headers = {};
@@ -169,24 +175,26 @@
                         }
                         mgmapi.xmlHttpRequest({
                             method: "GET",
-                            url: args[0],
+                            url: target.href,
                             responseType: 'arraybuffer',
                             headers,
                             onload(r) {
-                                resolve({
-                                    status: r.status,
-                                    headers: new Headers(String(r.responseHeaders || "").split(/\r?\n/).filter(n => n.includes(":")).map(s => s.split(/:\s*/)).reduce((all, [a, ...b]) => { all[a] = b.join(":"); return all; }, {})),
-                                    async text() {
-                                        return r.responseText;
-                                    },
-                                    async arrayBuffer() {
-                                        return r.response;
+                                try {
+                                    const headers = new Headers();
+                                    for (const line of (r.responseHeaders || "").split(/\r?\n/)) {
+                                        const split = line.indexOf(":");
+                                        if (split > 0) headers.append(line.slice(0, split), line.slice(split + 1).trim());
                                     }
-                                });
+                                    // GM returns bytes for arraybuffer, even for text playlists.
+                                    const body = [204, 205, 304].includes(r.status) ? null : r.response;
+                                    resolve(new Response(body, { status: r.status, headers }));
+                                } catch (error) {
+                                    reject(error);
+                                }
                             },
-                            onerror() {
-                                reject(new Error(`proxy request failed: ${args[0]}`));
-                            }
+                            onerror: () => reject(new Error("Playlist request failed")),
+                            onabort: () => reject(new Error("Playlist request aborted")),
+                            ontimeout: () => reject(new Error("Playlist request timed out"))
                         });
                     });
                 } else {
@@ -198,7 +206,6 @@
         return;
     }
 
-
     // iframe 信息交流
     // 目前只用于获取顶部标题
     // iframe messaging, used only to read the top frame's title.
@@ -206,7 +213,7 @@
     const TITLE_RESPONSE = "3j4t9uj349-gm-top-title-name:";
 
     window.addEventListener("message", async (e) => {
-        if (e.data !== TITLE_REQUEST || !e.source) return;
+        if (window !== window.top || e.data !== TITLE_REQUEST || !e.source) return;
         const name = `top-title-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         await mgmapi.setValue(name, document.title);
         // Any frame can ask, so drop the key even when the asker never reads it —
@@ -216,6 +223,7 @@
     });
 
     function getTopTitle() {
+        if (window === window.top) return Promise.resolve(document.title);
         return new Promise(resolve => {
             let settled = false;
             const finish = (title) => {
@@ -226,9 +234,9 @@
             };
 
             async function onMessage(e) {
-                if (typeof e.data !== "string" || !e.data.startsWith(TITLE_RESPONSE)) return;
+                if (e.source !== window.top || typeof e.data !== "string" || !e.data.startsWith(TITLE_RESPONSE)) return;
                 const name = e.data.slice(TITLE_RESPONSE.length);
-                await new Promise(r => setTimeout(r, 5)); // 等5毫秒 确定 setValue 已经写入
+                if (!/^top-title-\d+-[a-z0-9]{1,6}$/.test(name)) return;
                 finish(await mgmapi.getValue(name));
                 mgmapi.deleteValue(name);
             }
@@ -244,8 +252,8 @@
         });
     }
 
-
-    let count = 0;
+    const MAX_ROWS = 100;
+    const rows = new Map();
 
     // A page can stay open for hours — a live stream rotating its playlist urls,
     // an SPA swapping players — so nothing keyed by url may grow without end.
@@ -271,9 +279,6 @@
             this.entries.set(key, entry);
             return entry.value;
         }
-        has(key) {
-            return this.get(key) !== undefined;
-        }
         set(key, value) {
             this.entries.delete(key);
             this.entries.set(key, { value, at: Date.now() });
@@ -284,22 +289,14 @@
         delete(key) {
             this.entries.delete(key);
         }
-        get size() {
-            return this.entries.size;
-        }
     }
-
-    // Half an hour outlives any player's re-request of the same playlist, so an
-    // eviction costing a duplicate row is already unlikely; showVideo checks the
-    // rendered rows before adding one, so it cannot happen at all.
-    const shownUrls = new LruTtl(500, 30 * 60 * 1000);
 
     // An MSE stream never exposes a url this panel could otherwise see: the player
     // fetches segments itself, feeds them to a MediaSource, and points the <video>
     // at a blob. Recording which object urls belong to a MediaSource is what lets
     // the video check tell such a player apart from an ordinary blob video.
     const mseCodecs = new WeakMap();
-    // Bounded for the same reason shownUrls is — a player that rebuilds its
+    // Bounded like the visible list — a player that rebuilds its
     // MediaSource on every ad break mints a fresh object url each time — and held
     // through a WeakRef so a stale entry cannot pin a dead MediaSource in memory.
     const mseObjectUrls = new LruTtl(64, 60 * 60 * 1000);
@@ -313,8 +310,8 @@
     }
 
     function formatDuration(seconds) {
-        // Live streams report Infinity, and an unparsed manifest reports 0.
-        if (!Number.isFinite(seconds) || seconds <= 0) return "未知(unknown)";
+        if (seconds === Infinity) return "Live";
+        if (!Number.isFinite(seconds) || seconds <= 0) return "unknown";
         return `${Math.ceil(seconds * 10 / 60) / 10} mins`;
     }
 
@@ -329,9 +326,8 @@
             return null;
         }
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-        // 发现 / found one
-        if (parsed.pathname.includes(".m3u8") || parsed.pathname.includes(".m3u")) return "m3u8";
-        if (parsed.pathname.includes(".mpd")) return "mpd";
+        if (/\.m3u8?(?:$|\/)/i.test(parsed.pathname)) return "m3u8";
+        if (/\.mpd(?:$|\/)/i.test(parsed.pathname)) return "mpd";
         return null;
     }
 
@@ -339,10 +335,10 @@
         // Look at the head only: a response body can be megabytes long.
         if (typeof content !== "string") return null;
         const head = content.slice(0, 512).trim();
-        if (head.startsWith("#EXTM3U")) return "m3u8";
+        if (/^#EXTM3U(?:\s|$)/.test(head)) return "m3u8";
         // A DASH manifest is XML rooted at <MPD>, which an xml declaration, a
         // comment or a namespace prefix may precede.
-        if (head.startsWith("<") && /<(?:[\w.-]+:)?MPD[\s>]/.test(head)) return "mpd";
+        if (head.startsWith("<") && /<(?:[\w.-]+:)?MPD[\s/>]/.test(head)) return "mpd";
         return null;
     }
 
@@ -354,12 +350,14 @@
         const manifest = parser.manifest;
 
         if (manifest.segments && manifest.segments.length) {
+            if (!manifest.endList && manifest.targetDuration) return "Live";
             return formatDuration(manifest.segments.reduce((total, segment) => total + (segment.duration || 0), 0));
         }
         if (manifest.playlists && manifest.playlists.length) {
-            return `多(Multi)(${manifest.playlists.length})`;
+            const height = manifest.playlists.reduce((max, p) => Math.max(max, p.attributes?.RESOLUTION?.height || 0), 0);
+            return `${manifest.playlists.length} variants` + (height ? ` · ${height}p` : "");
         }
-        return "未知(unknown)";
+        return "unknown";
     }
 
     // MPD durations are ISO 8601, e.g. PT1H2M3.5S. Years and months are not
@@ -391,13 +389,13 @@
         // localName rather than tagName: a manifest may carry a namespace prefix.
         if (!mpd || mpd.localName !== "MPD") return null;
 
-        if (mpd.getAttribute("type") === "dynamic") return "直播(live)";
+        if (mpd.getAttribute("type") === "dynamic") return "Live";
 
         const seconds = parseIsoDuration(mpd.getAttribute("mediaPresentationDuration"));
         if (seconds > 0) return formatDuration(seconds);
 
-        const representations = doc.getElementsByTagName("Representation").length;
-        return representations ? `多(Multi)(${representations})` : "未知(unknown)";
+        const representations = doc.getElementsByTagNameNS("*", "Representation").length;
+        return representations ? `${representations} representations` : "unknown";
     }
 
     // The url-safe base64 that mpv/scripts/protocol_hook.lua decodes (atobUrl maps
@@ -444,7 +442,6 @@
     const shadowDOM = rootDiv.attachShadow({ mode: 'open' });
     const wrapper = document.createElement("div");
     shadowDOM.appendChild(wrapper);
-
 
     // 指示器 / counter badge
     const bar = document.createElement("div");
@@ -496,6 +493,8 @@
         </span>
     `;
 
+    wrapper.style.cssText = "max-height: 70vh; max-width: 95vw; overflow: auto;";
+    bar.style.cssText = "position: sticky; top: 0; text-align: right; pointer-events: none;";
     wrapper.appendChild(bar);
 
     // 样式 / styles
@@ -504,6 +503,8 @@
     style.innerHTML = `
         .number-indicator{
             position:relative;
+            pointer-events: auto;
+            touch-action: none;
         }
 
         .number-indicator::after{
@@ -579,9 +580,6 @@
 
     wrapper.appendChild(style);
 
-
-
-
     const barBtn = bar.querySelector(".number-indicator");
 
     // 关于显隐和移动 / visibility and dragging
@@ -591,63 +589,60 @@
         let shown = await mgmapi.getValue("shown", true);
         wrapper.setAttribute("data-shown", shown);
 
-
         let x = await mgmapi.getValue("x", 10);
         let y = await mgmapi.getValue("y", 10);
 
-        x = Math.min(innerWidth - 50, x);
-        y = Math.min(innerHeight - 50, y);
+        function place(right, top) {
+            x = Math.max(0, Math.min(innerWidth - 50, right));
+            y = Math.max(0, Math.min(innerHeight - 50, top));
+            rootDiv.style.right = `${x}px`;
+            rootDiv.style.top = `${y}px`;
+            wrapper.style.maxHeight = `min(70vh, ${innerHeight - y}px)`;
+            wrapper.style.maxWidth = `${innerWidth - x}px`;
+        }
+        place(x, y);
+        window.addEventListener("resize", () => place(x, y));
 
-        if (x < 0) x = 0;
-        if (y < 0) y = 0;
-
-        rootDiv.style.top = `${y}px`;
-        rootDiv.style.right = `${x}px`;
-
-        barBtn.addEventListener("mousedown", e => {
-            let startX = e.pageX;
-            let startY = e.pageY;
-
-            let moved = false;
-
-            let mousemove = e => {
-                let offsetX = e.pageX - startX;
-                let offsetY = e.pageY - startY;
-                if (moved || (Math.abs(offsetX) + Math.abs(offsetY)) > 5) {
-                    moved = true;
-                    rootDiv.style.top = `${y + offsetY}px`;
-                    rootDiv.style.right = `${x - offsetX}px`;
-                }
-            };
-            let mouseup = e => {
-
-                let offsetX = e.pageX - startX;
-                let offsetY = e.pageY - startY;
-
-                if (moved) {
-                    x -= offsetX;
-                    y += offsetY;
-                    mgmapi.setValue("x", x);
-                    mgmapi.setValue("y", y);
-                } else {
-                    shown = !shown;
-                    mgmapi.setValue("shown", shown);
-                    wrapper.setAttribute("data-shown", shown);
-                }
-
-                removeEventListener("mousemove", mousemove);
-                removeEventListener("mouseup", mouseup);
+        function toggle() {
+            shown = !shown;
+            mgmapi.setValue("shown", shown);
+            wrapper.dataset.shown = shown;
+            barBtn.setAttribute("aria-expanded", shown);
+        }
+        barBtn.tabIndex = 0;
+        barBtn.setAttribute("role", "button");
+        barBtn.setAttribute("aria-label", "Show or hide detected media");
+        barBtn.setAttribute("aria-expanded", shown);
+        barBtn.addEventListener("keydown", e => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle();
             }
-            addEventListener("mousemove", mousemove);
-            addEventListener("mouseup", mouseup);
         });
-
+        let drag;
+        barBtn.addEventListener("pointerdown", e => {
+            if (!e.isPrimary || e.button !== 0) return;
+            barBtn.setPointerCapture(e.pointerId);
+            drag = { id: e.pointerId, x, y, startX: e.clientX, startY: e.clientY };
+        });
+        barBtn.addEventListener("pointermove", e => {
+            if (drag?.id !== e.pointerId) return;
+            const dx = e.clientX - drag.startX;
+            const dy = e.clientY - drag.startY;
+            if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 5) return;
+            drag.moved = true;
+            place(drag.x - dx, drag.y + dy);
+        });
+        barBtn.addEventListener("pointerup", e => {
+            if (drag?.id !== e.pointerId) return;
+            if (drag.moved) {
+                mgmapi.setValue("x", x);
+                mgmapi.setValue("y", y);
+            } else toggle();
+            drag = null;
+        });
+        barBtn.addEventListener("lostpointercapture", () => { drag = null; });
     })();
-
-
-
-
-
 
     {
         // 请求检测 / request detection
@@ -667,42 +662,68 @@
             });
         }
 
-        const _r_text = unsafeWindow.Response.prototype.text;
-        unsafeWindow.Response.prototype.text = function () {
-            return new Promise((resolve, reject) => {
-                _r_text.call(this).then((text) => {
-                    resolve(text);
-                    try {
-                        const kind = sniffContent(text);
-                        if (kind) doStream({ url: this.url, content: text, kind });
-                        else if (sniffUrl(this.url)) doStream({ url: this.url });
-                    } catch {
-                        // Never surface detection errors to the page.
-                    }
-                }).catch(reject);
-            });
-        }
-
-        const _open = unsafeWindow.XMLHttpRequest.prototype.open;
-        unsafeWindow.XMLHttpRequest.prototype.open = function (...args) {
-            const requestUrl = args[1];
-            this.addEventListener("load", () => {
-                try {
-                    // responseText only exists for the default and "text" response types.
-                    if (this.responseType && this.responseType !== "text") return;
-                    const content = this.responseText;
-                    const kind = sniffContent(content);
-                    if (kind) doStream({ url: requestUrl, content, kind });
-                } catch { }
-            });
-            try {
-                if (sniffUrl(requestUrl)) doStream({ url: requestUrl });
-            } catch {
-                // A throw here would break the page's XMLHttpRequest.
+        // Inspect only bodies already read by the player. Re-fetching at open()
+        // duplicates traffic and can lose the original request's authorization.
+        const maxManifestBytes = 8 * 1024 * 1024;
+        function inspect(url, body) {
+            if (!url || !body || rows.has(url)) return;
+            if (typeof body !== "string") {
+                // Skip media chunks without decoding the entire buffer.
+                if (body.byteLength > maxManifestBytes) return;
+                const decoder = new TextDecoder();
+                const head = new Uint8Array(body, 0, Math.min(512, body.byteLength));
+                if (!sniffContent(decoder.decode(head))) return;
+                body = decoder.decode(body);
             }
-            return _open.apply(this, args);
+            const kind = sniffContent(body);
+            if (kind) doStream({ url, content: body, kind });
         }
 
+        function inspectBlob(url, blob) {
+            // Only materialize likely playlists, never arbitrary media blobs.
+            if (!blob || !url || rows.has(url) || blob.size > maxManifestBytes) return;
+            if (!sniffUrl(url) && !/mpegurl|dash\+xml/i.test(blob.type)) return;
+            blob.text().then(text => inspect(url, text)).catch(() => {});
+        }
+
+        for (const method of ["text", "arrayBuffer", "blob"]) {
+            const original = unsafeWindow.Response.prototype[method];
+            unsafeWindow.Response.prototype[method] = function (...args) {
+                const result = original.apply(this, args);
+                if (this.ok && this.url) {
+                    result.then(body => {
+                        try {
+                            if (method === "blob") inspectBlob(this.url, body);
+                            else inspect(this.url, body);
+                        } catch { /* Keep player reads independent. */ }
+                    }, () => {});
+                }
+                return result;
+            };
+        }
+
+        const watched = new WeakSet();
+        const open = unsafeWindow.XMLHttpRequest.prototype.open;
+        unsafeWindow.XMLHttpRequest.prototype.open = function (...args) {
+            const result = open.apply(this, args);
+            // An XHR can be opened repeatedly. Read the final URL after redirects.
+            if (!watched.has(this)) {
+                watched.add(this);
+                this.addEventListener("load", function () {
+                    try {
+                        if (this.status < 200 || this.status >= 300) return;
+                        if (["", "text", "arraybuffer"].includes(this.responseType)) {
+                            inspect(this.responseURL, this.response);
+                        } else if (this.responseType === "blob") {
+                            inspectBlob(this.responseURL, this.response);
+                        } else if (this.responseType === "document" && this.response?.documentElement?.localName === "MPD") {
+                            inspect(this.responseURL, new XMLSerializer().serializeToString(this.response));
+                        }
+                    } catch { /* Detection must not affect the player. */ }
+                });
+            }
+            return result;
+        };
 
         // MSE 检测 / Media Source detection.
         // Segments the player appends by hand never pass through a url the panel
@@ -751,7 +772,6 @@
                 };
             }
         }
-
 
         // 检查纯视频 / watch for plain <video> elements
         watchMedia();
@@ -814,13 +834,18 @@
     function checkVideo(v) {
         // currentSrc also covers <source> children, which v.src misses.
         const src = v.currentSrc || v.src;
-        if (!src || shownUrls.has(src)) return;
+        if (!src || rows.has(src)) return;
 
         if (src.startsWith("blob:")) return checkMediaSource(v, src);
-        if (!src.startsWith("http")) return;
+        if (!/^https?:/i.test(src)) return;
         // No duration yet means metadata is still loading; the event that
         // delivers it will bring us back here.
         if (!v.duration) return;
+        const kind = sniffUrl(src);
+        if (kind) {
+            doStream({ url: src, kind, duration: formatDuration(v.duration) });
+            return;
+        }
 
         let url;
         try {
@@ -893,40 +918,14 @@
         return name;
     }
 
-    async function doStream({ url, content, kind }) {
-
-        let parsed;
+    function doStream({ url, content, kind, duration = "unknown" }) {
         try {
-            parsed = new URL(url, location.href);
-        } catch {
-            return;
-        }
-
-        if (shownUrls.has(parsed.href)) return;
-        // Claim the url before awaiting anything: the fetch below re-enters this
-        // function through the patched Response.prototype.text.
-        shownUrls.set(parsed.href, true);
-
-        try {
-            // An flv url is listed on its own; there is no manifest to read.
-            if (kind !== "flv" && content === undefined) {
-                content = await (await fetch(parsed.href)).text();
-            }
-            // The body decides, since a manifest is often served from a url that
-            // names no extension at all.
-            if (!kind) kind = sniffContent(content) || sniffUrl(parsed.href) || "m3u8";
-
-            let duration = "未知(unknown)";
-            if (kind === "m3u8") {
-                // 解析 m3u / parse the playlist
-                duration = describeHls(content, parsed.href);
-            } else if (kind === "mpd") {
-                duration = describeDash(content);
-                // Not a manifest after all — drop it rather than list a bad row.
-                if (!duration) {
-                    shownUrls.delete(parsed.href);
-                    return;
-                }
+            const parsed = new URL(url, location.href);
+            if (!/^https?:$/.test(parsed.protocol) || rows.has(parsed.href)) return;
+            if (content !== undefined) {
+                if (kind === "m3u8") duration = describeHls(content, parsed.href);
+                if (kind === "mpd") duration = describeDash(content);
+                if (!duration) return;
             }
 
             listIframeOnce();
@@ -934,21 +933,15 @@
                 type: kind,
                 url: parsed,
                 duration,
-                // The thatwind downloader speaks HLS, so a DASH manifest gets no
-                // download button rather than one that opens a tool that will
-                // fail on it. MPV plays either.
-                download: kind === "mpd" ? null : async function () {
+                download: kind === "m3u8" ? async function () {
                     mgmapi.openInTab(downloaderUrl(parsed.href, await getTopTitle()));
-                }
-            })
+                } : null
+            });
         } catch {
-            // Release the url so a later detection of the same stream can retry.
-            shownUrls.delete(parsed.href);
+            // Ignore malformed manifests and allow the next response to retry.
         }
 
     }
-
-
 
     function showVideo({
         type,
@@ -958,11 +951,7 @@
         label,
         title
     }) {
-        // The rendered rows are the authority on what has already been listed, so
-        // an entry aged out of shownUrls can never produce a second row.
-        for (const row of wrapper.querySelectorAll(".m3u8-item")) {
-            if (row.dataset.url === url.href) return;
-        }
+        if (rows.has(url.href)) return;
 
         const div = document.createElement("div");
         div.className = "m3u8-item";
@@ -1013,11 +1002,14 @@
         }
 
         if (download) {
-            const downloadBtn = document.createElement("span");
+            const downloadBtn = document.createElement("button");
+            downloadBtn.type = "button";
             downloadBtn.className = "download-btn";
             downloadBtn.textContent = "⯆";
             downloadBtn.title = "Download";
+            downloadBtn.setAttribute("aria-label", "Download");
             downloadBtn.style.cssText = `
+                background: transparent; border: 0; color: inherit; padding: 0;
                 margin-left: 10px;
                 cursor: pointer;
             `;
@@ -1029,20 +1021,19 @@
             // Plain click copies; ctrl/middle click still opens the link.
             if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
-            // 复制链接
-            await mgmapi.copyText(url.href);
-            mgmapi.message("已复制链接 (link copied)", 2000);
+            const copied = await mgmapi.copyText(url.href);
+            mgmapi.message(copied ? "Link copied" : "Copy failed. Right-click the link to copy it.", 2000);
         });
 
         rootDiv.style.display = "block";
-
-        count++;
-
-        shownUrls.set(url.href, true);
-
-        bar.querySelector(".number-indicator").setAttribute("data-number", count);
-
-        wrapper.appendChild(div);
+        if (rows.size >= MAX_ROWS) {
+            const oldest = rows.keys().next().value;
+            rows.get(oldest).remove();
+            rows.delete(oldest);
+        }
+        rows.set(url.href, div);
+        barBtn.dataset.number = rows.size;
+        bar.after(div);
     }
 
 })();
