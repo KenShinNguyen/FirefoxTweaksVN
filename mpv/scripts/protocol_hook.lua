@@ -12,6 +12,7 @@ local options = {
     proxy = '',
     nogeometry = true,
     stream_quality = '720p,best,worst',
+    quit_after_ytdl = true,
 }
 
 opts.read_options(options, "protocol_hook")
@@ -29,6 +30,9 @@ end
 print(proxy)
 local nogeometry = options.nogeometry
 local stream_quality = options.stream_quality
+-- ytdl hands the download to a separate process, so the empty mpv window the handler opened has
+-- nothing left to do. Set quit_after_ytdl=no in protocol_hook.conf to keep it.
+local quit_after_ytdl = options.quit_after_ytdl
 
 print(cwd)
 
@@ -628,6 +632,10 @@ mp.add_hook("on_load", 1, function()
                 else
                     ytdl(link, referer, 'audio')
                 end
+            end
+            -- After the whole batch: quitting inside the loop would drop the links behind the first.
+            if quit_after_ytdl == true then
+                mp.command('quit')
             end
             --ytdl(url, referer, 'video')
         elseif arr[2] == 'mg' then
