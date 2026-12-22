@@ -99,11 +99,10 @@ user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 //Enable Ctrl+Shift+Alt+I
 user_pref("devtools.chrome.enabled", true);
 user_pref("devtools.debugger.remote-enabled", true);
-user_pref("devtools.debugger.prompt-connection", false);
+user_pref("devtools.debugger.prompt-connection", true); // ask before accepting a remote debugger
 
 // Reduce disk read/write
 user_pref("browser.sessionstore.idleDelay", 180);
-user_pref("browser.sessionstore.interval", 3600000);
 //user_pref("browser.sessionstore.collect_zoom", false);
 //user_pref("browser.sessionstore.privacy_level", 2);
 user_pref("browser.sessionstore.restore_pinned_tabs_on_demand", true);
@@ -217,8 +216,9 @@ user_pref("privacy.userContext.ui.enabled", true); //enable Multi-Account Contai
 //user_pref("cookiebanners.service.mode", 2);
 //user_pref("cookiebanners.service.mode.privateBrowsing", 2);
 
-// Disable Restricted Domains
-user_pref("extensions.webextensions.restrictedDomains", "");
+// Disable Restricted Domains: lets every extension run on Mozilla sites (accounts, addons...)
+// If an older user.js already set it, reset it in about:config
+//user_pref("extensions.webextensions.restrictedDomains", "");
 
 // No Animation Fullscreen
 user_pref("browser.fullscreen.animate", true);

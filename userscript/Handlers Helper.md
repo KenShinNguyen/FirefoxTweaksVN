@@ -43,7 +43,8 @@ Firefox + Handlers Helper ──mpv://ACTION/BASE64(link link ...)/?referer=...�
 ```
 
 - Dùng `protocol_hook.lua` trong repo [mpv-config](https://github.com/KenShinNguyen/mpv-config)
-  (bản đã vá lỗi chèn lệnh). Bản trong thư mục [`mpv/`](../mpv) của repo này là bản cũ.
+  hoặc bản giống hệt trong thư mục [`mpv/`](../mpv) của repo này. Ai đã chép bản cũ từ đây
+  trước 12/2026 nên chép lại: bản cũ cho trang web chèn lệnh vào máy Windows.
   Userscript tự mã hoá các ký tự `| ^ { } \ "` trong link và referer, vì `protocol_hook` của
   mpv-config từ chối cả lần gửi nếu gặp chúng.
 - [mpv-http-ytproxy](https://github.com/KenShinNguyen/mpv-http-ytproxy) tăng tốc YouTube khi

@@ -28,6 +28,15 @@ mpv "https://www.youtube.com/watch?v=..."   # xem log ở dòng đầu
 
 Dòng nào sai, mpv báo ngay khi khởi động kèm **tên file và số dòng** — sửa đúng chỗ đó.
 
+`protocol_hook.lua` cần mpv 0.38 trở lên và giống hệt bản trong
+[mpv-config](https://github.com/KenShinNguyen/mpv-config); sửa ở đó rồi chép sang đây. Nó chỉ
+nhận link mạng (`https`, `hls`, `rtmp`...), không mở file trên máy, và mặc định tắt `?app=`
+(xem `allowed_apps` trong `script-opts/protocol_hook.conf`).
+
+Proxy tăng tốc YouTube nằm ở repo riêng:
+[mpv-http-ytproxy](https://github.com/KenShinNguyen/mpv-http-ytproxy). Nếu đã cài bản cũ ở
+`scripts/ytproxy/` thì xoá thư mục đó trước, vì nó tắt kiểm tra chứng chỉ TLS của mpv.
+
 ## Lỗi thường gặp
 
 ### `Option gpu-api: 'd3d11' isn't supported`

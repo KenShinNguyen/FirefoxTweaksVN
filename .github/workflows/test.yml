@@ -1,0 +1,37 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Userscript tests
+        run: node --test _tests/*.test.cjs
+
+      - name: JavaScript syntax
+        run: |
+          status=0
+          for f in userscript/*.js user.js; do node --check "$f" || status=1; done
+          exit $status
+
+      # LuaJIT is what mpv embeds, so this is the parser the script meets there.
+      - name: Lua syntax
+        run: |
+          sudo apt-get install -y -qq luajit \
+            || { sudo apt-get update -qq && sudo apt-get install -y -qq luajit; }
+          find mpv -name '*.lua' -print0 | xargs -0 -I{} luajit -bl {} /dev/null
