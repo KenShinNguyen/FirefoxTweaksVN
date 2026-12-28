@@ -1,0 +1,42 @@
+{
+  "modules": {
+    "integration": {
+      "network.protocol-handler.external.mpv": true,
+      "browser.ctrlTab.sortByRecentlyUsed": true,
+      "browser.sessionstore.restore_pinned_tabs_on_demand": true
+    },
+    "media": {
+      "media.hardware-video-decoding.enabled": true,
+      "media.memory_cache_max_size": 65536,
+      "image.mem.decode_bytes_at_a_time": 32768
+    },
+    "rendering": {
+      "gfx.content.skia-font-cache-size": 20,
+      "browser.cache.memory.capacity": 131072,
+      "browser.cache.memory.enable": true
+    },
+    "privacy": {
+      "privacy.globalprivacycontrol.enabled": true,
+      "privacy.userContext.enabled": true,
+      "privacy.userContext.ui.enabled": true,
+      "datareporting.healthreport.uploadEnabled": false,
+      "browser.search.suggest.enabled": false,
+      "network.dns.disablePrefetch": true,
+      "network.prefetch-next": false,
+      "network.predictor.enabled": false
+    },
+    "memory": {
+      "browser.cache.memory.capacity": 32768,
+      "browser.cache.memory.enable": true,
+      "browser.sessionhistory.max_total_viewers": 0,
+      "browser.tabs.unloadOnLowMemory": true,
+      "media.memory_cache_max_size": 16384
+    }
+  },
+  "presets": {
+    "balanced": ["integration"],
+    "performance": ["integration", "media", "rendering"],
+    "privacy": ["integration", "privacy"],
+    "low-memory": ["integration", "memory"]
+  }
+}

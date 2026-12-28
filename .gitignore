@@ -20,3 +20,9 @@ package-lock.json
 
 # Misc
 assets/js/dist
+
+# Local proxy installations include a machine-specific private key.
+/mpv/scripts/http-ytproxy/
+/mpv/scripts/ytproxy/
+
+__pycache__/

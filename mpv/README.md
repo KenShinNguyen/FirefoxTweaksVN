@@ -3,9 +3,25 @@
 Bộ config mpv dùng kèm [Handlers Helper](../userscript/Handlers%20Helper.user.js) và
 [protocol_hook](scripts/protocol_hook.lua) để mở video từ Firefox bằng mpv.
 
+## Chuyển từ ytproxy cũ
+
+1. Thoát mpv và sao lưu cấu hình. Nếu có `scripts/ytproxy/main.lua`, chuyển **cả thư mục**
+   `scripts/ytproxy` ra ngoài `scripts`. Chép đè cấu hình sẽ để lại script cũ.
+   Script này tắt xác minh chứng chỉ TLS và dùng cổng cố định 12081.
+2. Giữ nguyên `scripts/http-ytproxy` nếu đã cài bản mới. Với bản cài mới hoàn toàn,
+   mpv có thể phát trực tiếp. Để dùng proxy, tải
+   [mpv-http-ytproxy](https://github.com/KenShinNguyen/mpv-http-ytproxy)
+   và chạy `./build.sh` trên Linux/macOS hoặc
+   `powershell -ExecutionPolicy Bypass -File install.ps1` trên Windows từ thư mục mã nguồn.
+   Trình cài tạo chứng chỉ riêng. Không chép khóa của bản cũ sang.
+3. Mở lại mpv. Bản mới chọn cổng động, bật xác minh TLS và chỉ áp dụng cho tệp đang phát.
+   Để so sánh với phát trực tiếp, chạy `mpv --script-opts-append=http-ytproxy=no "<URL>"`.
+
 ## Cài đặt
 
-Chép các file trong thư mục này vào thư mục config của mpv:
+Dùng mpv 0.40 trở lên. Nếu đã cài [mpv-config](https://github.com/KenShinNguyen/mpv-config),
+hãy giữ bộ cấu hình đó. Nếu dùng bộ gọn ở đây, chép các tệp theo hướng dẫn bên dưới
+vào thư mục cấu hình của mpv:
 
 | Hệ điều hành | Thư mục config (`~~/`) |
 | --- | --- |
@@ -18,6 +34,12 @@ Chép các file trong thư mục này vào thư mục config của mpv:
   file này, phải bỏ dấu `#` ở dòng `include=~~/profiles.conf` trong `mpv.conf`.
 - `yt-dlp.conf` — chép vào thư mục config của yt-dlp, không phải của mpv.
 - `scripts/`, `script-opts/` — giữ nguyên tên thư mục.
+
+Trong [protocol_hook.conf](script-opts/protocol_hook.conf), `quit_after_ytdl=yes`
+giao tất cả link cho yt-dlp chạy nền rồi thoát nếu chỉ mở mpv để tải.
+Đặt `no` để bỏ lệnh thoát hoặc `managed` để theo dõi tiến độ trong mpv.
+Với `managed`, đóng mpv trong lúc tải sẽ hủy tác vụ. Để trống `allowed_apps`
+để chặn trang web tự chọn ứng dụng ngoài qua tham số `app`.
 
 Kiểm tra config có lỗi hay không:
 
@@ -32,10 +54,6 @@ Dòng nào sai, mpv báo ngay khi khởi động kèm **tên file và số dòng
 [mpv-config](https://github.com/KenShinNguyen/mpv-config); sửa ở đó rồi chép sang đây. Nó chỉ
 nhận link mạng (`https`, `hls`, `rtmp`...), không mở file trên máy, và mặc định tắt `?app=`
 (xem `allowed_apps` trong `script-opts/protocol_hook.conf`).
-
-Proxy tăng tốc YouTube nằm ở repo riêng:
-[mpv-http-ytproxy](https://github.com/KenShinNguyen/mpv-http-ytproxy). Nếu đã cài bản cũ ở
-`scripts/ytproxy/` thì xoá thư mục đó trước, vì nó tắt kiểm tra chứng chỉ TLS của mpv.
 
 ## Lỗi thường gặp
 
@@ -147,3 +165,27 @@ mpv --ytdl-raw-options-append=no-playlist= "https://www.youtube.com/watch?v=..."
 
 mpv 0.38 bỏ `--focus-on-open` và thay bằng `--focus-on`, nên `mpv.conf` ở đây dùng
 `focus-on=never`. Ai còn xài mpv 0.37 trở về trước thì đổi lại thành `no-focus-on-open`.
+
+## Đồng bộ dành cho người bảo trì
+
+Sửa và kiểm thử `scripts/protocol_hook.lua` tại **mpv-config**. Từ thư mục gốc
+FirefoxTweaksVN, với hai repo nằm cạnh nhau, chạy các lệnh sau để cập nhật bản
+phân phối, đối chiếu nội dung và thử hai userscript bằng Node.js 22 và LuaJIT.
+
+```sh
+python3 tools/sync-protocol.py --from-repo ../mpv-config --update
+python3 tools/sync-protocol.py --from-repo ../mpv-config
+node --test _tests/*.test.cjs
+```
+
+Đưa cả tệp Lua và `_tests/protocol_hook.sha256` vào cùng thay đổi. CI chạy
+`python3 tools/sync-protocol.py` để kiểm tra checksum bản đã nhập. Đối chiếu
+với mã nguồn mới nhất cần có bản checkout mpv-config và cờ `--from-repo`.
+
+## Kiểm tra tương thích v1.2
+
+Đặt ba bản clone cạnh nhau rồi chạy `python3 tools/update/manage.py check` từ
+[mpv-config](https://github.com/KenShinNguyen/mpv-config/tree/main/tools/update).
+Công cụ so sánh `mpv_url` trong [compatibility.json](../tools/compatibility.json),
+hai phiên bản Handlers Helper và mã băm của handler. Trình quản lý userscript
+tiếp tục cập nhật bản đã cài trong Firefox.
