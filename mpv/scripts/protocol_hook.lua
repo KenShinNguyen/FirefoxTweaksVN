@@ -2,8 +2,8 @@
 -- handlers.json: https://searchfox.org/mozilla-central/source/uriloader/exthandler/tests/unit/handlers.json
 -- named pipe: mpv.exe --input-ipc-server=\\.\pipe\mpvsocket
 --
--- LOCAL MODIFICATIONS (upstream: https://github.com/FirefoxUniverse/FirefoxTweaksVN/tree/main/mpv)
--- Giu lai khi cap nhat tu upstream:
+-- Canonical source: https://github.com/KenShinNguyen/mpv-config (scripts/protocol_hook.lua)
+-- FirefoxTweaksVN distributes a snapshot of this file.
 --   1. safe_url(): loc URL va tham so ngay tai on_load hook, truoc khi dispatch.
 --   2. Moi lenh ngoai chay bang argv (run()) thay vi noi chuoi cho mp.command().
 --   3. ipc() ghi thang JSON vao named pipe, khong qua cmd.exe.
@@ -35,13 +35,18 @@ local options = {
     proxy = '',
     nogeometry = true,
     stream_quality = '720p,best,worst',
+    -- FirefoxTweaksVN uses yes/no for detached downloads. The default
+    -- here keeps the progress window until all downloads have finished.
+    quit_after_ytdl = 'managed',
     -- Danh sach app duoc phep chay qua `mpv://...?app=<base64>`, ngan cach bang
     -- dau phay. De RONG (mac dinh) = tat han tinh nang do: tham so `app` do
     -- trang web quyet dinh, nen neu khong gioi han thi bat ky trang nao cung
     -- chay duoc chuong trinh bat ky tren may.
     allowed_apps = '',
-    -- mpv chi duoc mo ra de tai (action ytdl) thi tu thoat khi tai xong.
-    quit_after_ytdl = true,
+    -- Trinh duyet de yt-dlp lay cookie khi mo link YouTube qua mpv://.
+    -- auto = brave tren macOS (giong profile youtube-auto-brave trong
+    -- profiles.conf), khong dung o he dieu hanh khac. no = tat.
+    youtube_cookies = 'auto',
 }
 
 opts.read_options(options, "protocol_hook")
@@ -54,6 +59,7 @@ local ipcMode = options.ipcMode
 local default_proxy = options.proxy ~= '' and options.proxy or false
 local nogeometry = options.nogeometry
 local stream_quality = options.stream_quality
+local detached_download = options.quit_after_ytdl == 'yes' or options.quit_after_ytdl == 'no'
 
 local allowed_apps = {}
 for app in options.allowed_apps:gmatch('[^,]+') do
@@ -215,7 +221,7 @@ end
 local b='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/' -- You will need this for encoding/decoding
 -- encoding
 local function enc(data)
-    return ((data:gsub('.', function(x) 
+    return ((data:gsub('.', function(x)
         local r,b='',x:byte()
         for i=8,1,-1 do r=r..(b%2^i-b%2^(i-1)>0 and '1' or '0') end
         return r;
@@ -374,9 +380,65 @@ local function livestreamer(url, referer, proxy, hls)
     run(args)
 end
 
+-- profiles.conf bat cookie Brave cho YouTube bang profile-cond tren `path`,
+-- ma link tu trinh duyet co path la mpv://..., nen profile do khong bao gio
+-- bat. YouTube lai chan yt-dlp khong co cookie ("Sign in to confirm you're
+-- not a bot"), mpv thoat ngay sau logo. Vi vay ap cookie o day, cho tung link.
+local YOUTUBE_HOSTS = {
+    ['youtube.com']=true, ['www.youtube.com']=true, ['m.youtube.com']=true,
+    ['music.youtube.com']=true, ['youtu.be']=true,
+}
+
+local function youtube_cookies(link)
+    local browser = options.youtube_cookies
+    if browser == 'auto' then
+        browser = osv == 'MacOS' and 'brave' or ''
+    end
+    if browser == '' or browser == 'no' then return nil end
+    local host = (link:match('^https?://([^/:?#]+)') or ''):lower()
+    if YOUTUBE_HOSTS[host] then return browser end
+    return nil
+end
+
+-- Mot gia tri cho key-value list cua mpv: %do-dai%gia-tri giu nguyen dau
+-- phay va dau ngoac kep (VD sub-lang="vi.*,en.*").
+local function raw_options_string(raw)
+    local parts = {}
+    for k, v in pairs(raw) do
+        v = tostring(v)
+        parts[#parts + 1] = k..'=%'..#v..'%'..v
+    end
+    table.sort(parts)
+    return table.concat(parts, ',')
+end
+
+-- opts.ytdl_raw (bang key -> value) la cac ytdl-raw-options rieng cua mot
+-- muc. Doi sang dang mpv hieu: mot cap thi ytdl-raw-options-append, nhieu cap
+-- thi ca danh sach da gop voi gia tri hien co.
+local function per_file_options(opts)
+    local raw = opts.ytdl_raw
+    if not raw then return opts end
+    local out = {}
+    for k, v in pairs(opts) do
+        if k ~= 'ytdl_raw' then out[k] = v end
+    end
+    local keys = {}
+    for k in pairs(raw) do keys[#keys + 1] = k end
+    if #keys == 1 then
+        out['ytdl-raw-options-append'] = keys[1]..'='..raw[keys[1]]
+    elseif #keys > 1 then
+        local merged = {}
+        for k, v in pairs(mp.get_property_native('ytdl-raw-options', {})) do merged[k] = v end
+        for k, v in pairs(raw) do merged[k] = v end
+        out['ytdl-raw-options'] = raw_options_string(merged)
+    end
+    return out
+end
+
 -- loadfile takes a map of per-entry options (mpv >= 0.38). Keep the
 -- existing ytdl settings and subtitle list, including commas in their values.
 local function queue_file(url, mode, opts)
+    opts = per_file_options(opts)
     if next(opts) then
         mp.command_native({'loadfile', url, mode, -1, opts})
     else
@@ -394,10 +456,10 @@ local function apply_current(opts)
             for i, file in ipairs(mp.get_property_native('sub-files', {})) do files[i] = file end
             files[#files+1] = value
             mp.set_property_native(prefix..'sub-files', files)
-        elseif name == 'ytdl-raw-options-append' then
+        elseif name == 'ytdl_raw' then
             local raw = {}
             for k, v in pairs(mp.get_property_native('ytdl-raw-options', {})) do raw[k] = v end
-            raw.proxy = value:sub(#'proxy=' + 1)
+            for k, v in pairs(value) do raw[k] = v end
             mp.set_property_native(prefix..'ytdl-raw-options', raw)
         else
             mp.set_property(prefix..name, value)
@@ -420,7 +482,7 @@ local function iptv(url, opts, hls)
         playlist = true
         --url = string.gsub(url, 'hls:', 'https:')
     end
-    
+
     local curlpath = ''
     local mpvpath = ''
     local cmdcurl = ''
@@ -565,6 +627,12 @@ local function ytdl(url, referer, mode)
         args[#args + 1] = '-f'
         args[#args + 1] = 'ba'
         args[#args + 1] = '--extract-audio'
+    end
+    if detached_download then
+        args[#args + 1] = '--'
+        args[#args + 1] = url
+        run(args)
+        return
     end
     -- In duong dan file cuoi cung (ca khi file da co san) de bao ten file.
     args[#args + 1] = '--print'
@@ -886,13 +954,17 @@ mp.add_hook("on_load", 1, function()
             audio = true
         end
         if arr[2] == 'play' then
-            local function item_options(first)
+            local function item_options(first, link)
                 local opts = {}
+                local raw = {}
                 if referer ~= '' then opts.referrer = referer end
                 if proxy then
                     opts['http-proxy'] = proxy..'/'
-                    opts['ytdl-raw-options-append'] = 'proxy='..proxy
+                    raw.proxy = proxy
                 end
+                local cookies = link and youtube_cookies(link)
+                if cookies then raw['cookies-from-browser'] = cookies end
+                if next(raw) then opts.ytdl_raw = raw end
                 if audio then opts.vid = 'no' end
                 if first and start then opts.start = start end
                 if first and subs then opts['sub-files-append'] = subs end
@@ -911,9 +983,9 @@ mp.add_hook("on_load", 1, function()
                 if pipe == true then
                     -- piper() chi nhan mot URL: link dau phat ngay, cac link
                     -- con lai cua batch xep vao playlist cua mpv nay.
-                    piper(links[1], item_options(true), proxy, hls)
+                    piper(links[1], item_options(true, links[1]), proxy, hls)
                     for i = 2, #links do
-                        queue_file(links[i], 'append', item_options(false))
+                        queue_file(links[i], 'append', item_options(false, links[i]))
                     end
                     return
                 end
@@ -932,14 +1004,14 @@ mp.add_hook("on_load", 1, function()
                 else
                     for i, link in ipairs(links) do
                         if playlist then
-                            iptv(link, item_options(i == 1), hls)
+                            iptv(link, item_options(i == 1, link), hls)
                         elseif i == 1 then
                             -- Redirect the wrapper itself, never append it as a
                             -- media entry (a failed mpv:// open or a replay loop).
-                            apply_current(item_options(true))
+                            apply_current(item_options(true, link))
                             mp.set_property('stream-open-filename', link)
                         else
-                            queue_file(link, 'append', item_options(false))
+                            queue_file(link, 'append', item_options(false, link))
                         end
                     end
                 end
@@ -952,21 +1024,19 @@ mp.add_hook("on_load", 1, function()
             end
             --livestreamer(url, referer)
         elseif arr[2] == 'ytdl' then
-            -- mpv nay chi duoc mo de tai (playlist chi co link mpv:// nay):
-            -- giu cua so de hien OSD, tai xong thi tu thoat.
-            if mp.get_property_number('playlist-count', 1) <= 1 then
-                downloads.quit_after = options.quit_after_ytdl
+            local standalone = mp.get_property_number('playlist-count', 1) <= 1
+            if standalone and not detached_download then
+                downloads.quit_after = true
                 mp.set_property('idle', 'yes')
                 mp.set_property('force-window', 'yes')
             end
-            for link in string.gmatch(url, "[^%s]+") do
-                if audio == false then
-                    ytdl(link, referer, 'video')
-                else
-                    ytdl(link, referer, 'audio')
-                end
+            for _, link in ipairs(links) do
+                ytdl(link, referer, audio and 'audio' or 'video')
             end
-            --ytdl(url, referer, 'video')
+            -- Hand off the entire batch before closing a download-only window.
+            if standalone and options.quit_after_ytdl == 'yes' then
+                mp.commandv('quit')
+            end
         elseif arr[2] == 'mg' then
             for link in string.gmatch(url, "[^%s]+") do
                 gallery(link, referer)

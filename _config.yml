@@ -175,6 +175,8 @@ compress_html:
     envs: [development]
 
 exclude:
+  - mpv/scripts/http-ytproxy
+  - mpv/scripts/ytproxy
   - "*.gem"
   - "*.gemspec"
   - docs

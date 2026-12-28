@@ -14,3 +14,4 @@
 *.png binary
 *.jpg binary
 *.ico binary
+mpv/scripts/protocol_hook.lua text eol=lf

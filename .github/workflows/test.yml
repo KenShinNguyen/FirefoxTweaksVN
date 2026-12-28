@@ -14,14 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
-
-      - name: Userscript tests
-        run: node --test _tests/*.test.cjs
 
       - name: JavaScript syntax
         run: |
@@ -35,3 +32,10 @@ jobs:
           sudo apt-get install -y -qq luajit \
             || { sudo apt-get update -qq && sudo apt-get install -y -qq luajit; }
           find mpv -name '*.lua' -print0 | xargs -0 -I{} luajit -bl {} /dev/null
+
+      - name: Userscript tests
+        run: node --test _tests/*.test.cjs
+
+      - run: python3 tools/sync-protocol.py
+      - run: python3 tools/firefox_profiles.py validate
+      - run: python3 _tests/test_profiles.py
