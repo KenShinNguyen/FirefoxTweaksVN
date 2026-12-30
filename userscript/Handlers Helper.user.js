@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Handlers Helper
 // @namespace    https://github.com/KenShinNguyen/FirefoxTweaksVN
-// @version      3.11.0
+// @version      3.11.1
 // @description  Gesture helper for protocol_hook.lua / mpv
 // @author       KenShinNguyen
 // @homepageURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/tree/main/userscript
@@ -279,6 +279,12 @@ function unhighlight(saved) {
       saved.el.style.removeProperty(prop[0]);
     }
   });
+}
+
+// protocol_hook.lua refuses the whole batch over one link it cannot open, so a javascript: or
+// mailto: link must never get in. The gesture then does nothing and the browser keeps its click.
+function isCollectable(href) {
+  return /^https?:/i.test(href);
 }
 
 function toggleCollected(href, el) {
@@ -716,7 +722,7 @@ document.addEventListener('mousedown', function(e) {
   }
   var link = findAnchor(e);
   var href = hrefOf(link);
-  if (!href) {
+  if (!isCollectable(href)) {
     return;
   }
   var target = eventPath(e)[0];

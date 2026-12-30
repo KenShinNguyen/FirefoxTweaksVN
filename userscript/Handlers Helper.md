@@ -29,7 +29,7 @@ Mở link "Raw" của file trên GitHub là Tampermonkey/Violentmonkey hiện n�
   Thả vào ô nhập chữ cũng không gửi gì (coi như dán link vào ô đó).
 - **Gom nhiều link**: gom từng link (giữ chuột phải, hoặc ⌥-click trên macOS), link được viền
   vàng; làm lại trên link đó để bỏ. Kéo thả **bất kỳ** link nào sau đó sẽ gửi cả batch.
-  **Esc** bỏ batch mà không gửi.
+  **Esc** bỏ batch mà không gửi. Chỉ gom được link `http(s)`; link `javascript:`, `mailto:`... bị bỏ qua.
 
 ## Chuỗi hoạt động
 
