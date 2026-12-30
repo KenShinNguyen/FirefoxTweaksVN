@@ -61,3 +61,55 @@ for (const mac of [false, true]) {
       video.replace('|', '%7C'), page.split('#')[0]], { cwd: root, stdio: 'inherit' });
   });
 }
+
+// Event orders and positions as recorded from Firefox 162 on Linux, plus the broken 'dragend'
+// positions of Mozilla bug 1773886.
+for (const mac of [false, true]) {
+  const file = mac ? 'Handlers Helper macOS.user.js' : 'Handlers Helper.user.js';
+  const source = readFileSync(resolve(root, 'userscript', file), 'utf8');
+  for (const [name, app, steps, hint = null] of [
+    ['a sound dragend', 'play', [['dragover', 700, 318], ['dragend', 700, 318]], 'mpv'],
+    ['a dragend far off', 'play', [['dragover', 700, 318], ['dragend', -748, -506]], 'mpv'],
+    ['a dragend at 0,0', 'play', [['dragover', 700, 318], ['dragend', 0, 0]], 'mpv'],
+    ['a dragend pointing the wrong way', 'play', [['dragover', 700, 318], ['dragend', 380, 600]], 'mpv'],
+    ['a release that sends its own dragleave', 'play',
+      [['dragover', 700, 318], ['dragleave', 700, 318], ['dragend', -748, -506]], 'mpv'],
+    ['a return to the start', null, [['dragover', 700, 318], ['dragover', 385, 320], ['dragend', 900, 318]]],
+    ['a drop on the tab bar', null, [['dragover', 380, 14], ['dragleave', 380, -11], ['dragend', 380, -62]]],
+    ['a drop on the desktop', null, [['dragover', 380, 710], ['dragleave', 0, -85], ['dragend', 380, 738]]],
+    ['a drop in a subframe', 'ytdl',
+      [['dragover', 230, 400], ['dragleave', 212, 494], ['wait', 400], ['dragend', 370, 600]], 'stream'],
+    ['a cancelled drag', null, [['dragover', 700, 318], ['dragend', 700, 318, true]], 'mpv'],
+  ]) {
+    test(file + ' drop point: ' + name, () => {
+      const listeners = {}, shown = [];
+      let now = 1000;
+      const target = {
+        innerWidth: 1000, innerHeight: 715,
+        addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+      };
+      target.self = target.top = target;
+      const label = { style: { setProperty() {} }, set textContent(text) { shown.push(text); } };
+      const location = new URL(page);
+      const context = vm.createContext({
+        window: target, location, TextEncoder, URL, btoa, Date: { now: () => now },
+        document: { ...target, body: { appendChild() {} }, createElement: () => label },
+        GM_getValue: (_, fallback) => fallback, GM_registerMenuCommand() {}, GM_addStyle() {},
+      });
+      vm.runInContext(source, context, { filename: file });
+      const link = { nodeType: 1, tagName: 'A', href: video };
+      const emit = (type, clientX, clientY, mozUserCancelled = false) => {
+        for (const fn of listeners[type] || []) {
+          fn({ clientX, clientY, relatedTarget: null, dataTransfer: { mozUserCancelled }, composedPath: () => [link] });
+        }
+      };
+      emit('dragstart', 380, 318);
+      for (const [type, ...args] of steps) {
+        now += type === 'wait' ? args[0] : 5;
+        if (type !== 'wait') emit(type, ...args);
+      }
+      assert.equal(location.href.startsWith('mpv://') ? location.href.split('/')[2] : null, app);
+      if (hint) assert.equal(shown[0], hint);
+    });
+  }
+}
