@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Handlers Helper (macOS)
 // @namespace    https://github.com/KenShinNguyen/FirefoxTweaksVN
-// @version      3.11.1
+// @version      3.12.0
 // @description  Gesture helper for protocol_hook.lua / mpv, macOS (Apple Silicon) edition
 // @author       KenShinNguyen
 // @homepageURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/tree/main/userscript
@@ -84,6 +84,7 @@ const ACTIONS = Object.freeze({
 const live_window_width = 400;
 const live_window_height = 640;
 const DEAD_ZONE = 50; // px; a drop that lands this close to the start has no direction
+const RELEASE_GAP = 50; // ms between a dragleave and the dragend of the release that caused it
 const HIGHLIGHT = [['outline', '4px solid yellow'], ['outline-offset', '-4px']];
 const isTopFrame = window.self === window.top;
 
@@ -666,6 +667,15 @@ function onDragMove(e) {
   updateHint(e.clientX, e.clientY);
 }
 
+document.addEventListener('drag', onDragMove, true);
+document.addEventListener('dragover', function(e) {
+  if (dragOrigin) {
+    dragOrigin.last = { x: e.clientX, y: e.clientY };
+    dragOrigin.leftAt = 0;
+  }
+  onDragMove(e);
+}, true);
+
 // The top frame's window is the whole page, so a position outside it is the tab bar, the desktop
 // or another app, which is not a direction. A subframe is left alone: a gesture started on a small
 // embedded player has to be able to leave the frame to get past the dead zone at all.
@@ -673,7 +683,25 @@ function outsideWindow(x, y) {
   return isTopFrame && (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight);
 }
 
+// Firefox sometimes ends a drag with a position that is off by hundreds of pixels (bug 1773886),
+// while 'dragover' gets it right, and is also what the label was drawn from. So the drop goes by
+// the last 'dragover', for as long as that still says where the cursor is: not once it has left
+// for the tab bar, another app or another frame, where only 'dragend' knows. Some platforms also
+// send a 'dragleave' for the release itself, which is why one right before the end is not a leave.
+function dropPoint(origin, e) {
+  if (origin.last && (!origin.leftAt || Date.now() - origin.leftAt <= RELEASE_GAP)) {
+    return origin.last;
+  }
+  return { x: e.clientX, y: e.clientY };
+}
+
 document.addEventListener('dragleave', function(e) {
+  if (dragOrigin) {
+    dragOrigin.leftAt = Date.now();
+    if (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) {
+      dragOrigin.last = null;
+    }
+  }
   if (!e.relatedTarget && (outsideWindow(e.clientX, e.clientY) || (e.clientX === 0 && e.clientY === 0))) {
     hideHint();
   }
@@ -714,13 +742,14 @@ document.addEventListener('dragend', function(e) {
     log('drag cancelled with Esc');
     return;
   }
-  if (outsideWindow(e.clientX, e.clientY)) {
+  var drop = dropPoint(origin, e);
+  if (outsideWindow(drop.x, drop.y)) {
     log('dropped outside the window');
     return;
   }
-  var direction = getDirection(origin.x, origin.y, e.clientX, e.clientY);
+  var direction = getDirection(origin.x, origin.y, drop.x, drop.y);
   var app = appForDirection(direction);
-  log(origin.x, origin.y, e.clientX, e.clientY, 'Direction: ' + direction, app);
+  log(origin.x, origin.y, drop.x, drop.y, 'dragend', e.clientX, e.clientY, 'Direction: ' + direction, app);
   if (!app) {
     return;
   }
