@@ -3,7 +3,7 @@
 // @name:ja             YouTube CPU Tamer by AnimationFrame
 // @name:zh-TW          YouTube CPU Tamer by AnimationFrame
 // @namespace           http://tampermonkey.net/
-// @version             2026.12.14.1
+// @version             2026.12.30.1
 // @license             MIT License
 // @author              CY Fung (FirefoxTweaksVN fork)
 // @match               https://www.youtube.com/*
@@ -14,6 +14,8 @@
 // @match               https://music.youtube.com/*
 // @exclude             /^https?://\S+\.(txt|png|jpg|jpeg|gif|xml|svg|manifest|log|ini)[^\/]*$/
 // @icon                https://raw.githubusercontent.com/cyfung1031/userscript-supports/main/icons/youtube-cpu-tamper-by-animationframe.webp
+// @downloadURL         https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/youtubecputamer.user.js
+// @updateURL           https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/youtubecputamer.user.js
 // @run-at              document-start
 // @grant               none
 // @unwrap

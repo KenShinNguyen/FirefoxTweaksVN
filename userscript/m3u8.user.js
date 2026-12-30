@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MPV-M3U8 Video Detector and Downloader
 // @name:en      MPV-M3U8 Video Detector and Downloader
-// @version      1.9.0
+// @version      1.9.1
 // @description     Detect m3u8/DASH playlists, Media Source streams and plain videos on any page. Detected links show up in a draggable panel: click a link to copy it, MPV to play it with the page as Referer, or the arrow to download.
 // @description:vi  Nhận diện HLS, DASH, Media Source và video. Sao chép liên kết, mở bằng MPV hoặc tải video từ bảng nổi.
 // @icon         https://tools.thatwind.com/favicon.png
@@ -52,7 +52,7 @@
 
         addStyle(s) {
             let style = document.createElement("style");
-            style.innerHTML = s;
+            style.textContent = s;
             appendToRoot(style);
         },
         async getValue(name, defaultVal) {
@@ -237,7 +237,15 @@
                 if (e.source !== window.top || typeof e.data !== "string" || !e.data.startsWith(TITLE_RESPONSE)) return;
                 const name = e.data.slice(TITLE_RESPONSE.length);
                 if (!/^top-title-\d+-[a-z0-9]{1,6}$/.test(name)) return;
-                finish(await mgmapi.getValue(name));
+                window.removeEventListener("message", onMessage);
+                // The manager syncs storage between frames through its background
+                // process, so the message can overtake the value it announces.
+                let title = await mgmapi.getValue(name);
+                while (title == null && !settled) {
+                    await new Promise(r => setTimeout(r, 20));
+                    title = await mgmapi.getValue(name);
+                }
+                finish(title);
                 mgmapi.deleteValue(name);
             }
 
@@ -379,7 +387,9 @@
         try {
             doc = new DOMParser().parseFromString(content, "application/xml");
         } catch {
-            return null;
+            // Trusted Types can refuse the parse. sniffContent already recognised
+            // the manifest, so list it without a duration rather than drop it.
+            return "unknown";
         }
         // A parse failure is reported as a document containing <parsererror>
         // rather than as a thrown error.
@@ -407,11 +417,20 @@
         return btoa(binary).replace(/\//g, "_").replace(/\+/g, "-").replace(/=/g, "");
     }
 
+    // protocol_hook.lua refuses the whole handover over any of these characters,
+    // and browsers leave | ^ { } unencoded in a query string or a fragment. Keep in
+    // step with safeUrl() in Handlers Helper.
+    function safeUrl(url) {
+        return url.replace(/[\s"<>\\^`{}|\x00-\x1f\x7f]/g, c => encodeURIComponent(c));
+    }
+
     // Same shape Handlers Helper builds, so the existing protocol handler applies:
     // mpv://<app>/<url>/?referer=<page>. Without the referer most CDNs answer 403,
     // which is why a bare link pasted into mpv plays nothing.
     function mpvUrl(mediaUrl) {
-        return `mpv://play/${b64url(mediaUrl)}/?referer=${b64url(location.href)}`;
+        // A Referer never carries the fragment.
+        const referer = location.href.replace(/#.*$/, "");
+        return `mpv://play/${b64url(safeUrl(mediaUrl))}/?referer=${b64url(safeUrl(referer))}`;
     }
 
     // The frame url is only worth listing once this frame turns out to hold media,
@@ -448,28 +467,27 @@
     bar.style = `
         text-align: right;
     `;
-    bar.innerHTML = `
-        <span
-            class="number-indicator"
-            data-number="0"
-            style="
-                display: inline-flex;
-                width: 20px;
-                height: 20px;
-                background: black;
-                padding: 10px;
-                border-radius: 100px;
-                margin-bottom: 5px;
-                cursor: pointer;
-            "
-        >
-            <svg
-            style="
-                filter: invert(1);
-            "
-            version="1.1" id="Capa_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 585.913 585.913" style="enable-background:new 0 0 585.913 585.913;" xml:space="preserve">
-                <g>
-                    <path d="M11.173,46.2v492.311l346.22,47.402V535.33c0.776,0.058,1.542,0.109,2.329,0.109h177.39
+    // Built node by node: innerHTML throws on pages that enforce Trusted Types
+    // (Firefox 148+), which would stop the whole script before it hooks anything.
+    const barBtn = document.createElement("span");
+    barBtn.className = "number-indicator";
+    barBtn.dataset.number = "0";
+    barBtn.style.cssText = `
+        display: inline-flex;
+        width: 20px;
+        height: 20px;
+        background: black;
+        padding: 10px;
+        border-radius: 100px;
+        margin-bottom: 5px;
+        cursor: pointer;
+    `;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(SVG_NS, "svg");
+    icon.setAttribute("viewBox", "0 0 585.913 585.913");
+    icon.style.cssText = "filter: invert(1);";
+    const iconPath = document.createElementNS(SVG_NS, "path");
+    iconPath.setAttribute("d", `M11.173,46.2v492.311l346.22,47.402V535.33c0.776,0.058,1.542,0.109,2.329,0.109h177.39
                     c20.75,0,37.627-16.883,37.627-37.627V86.597c0-20.743-16.877-37.628-37.627-37.628h-177.39c-0.781,0-1.553,0.077-2.329,0.124V0
                     L11.173,46.2z M110.382,345.888l-1.37-38.273c-0.416-11.998-0.822-26.514-0.822-41.023l-0.415,0.01
                     c-2.867,12.767-6.678,26.956-10.187,38.567l-10.961,38.211l-15.567-0.582l-9.239-37.598c-2.801-11.269-5.709-24.905-7.725-37.361
@@ -487,11 +505,10 @@
                     c0-56.029-45.581-101.603-101.607-101.603c-24.93,0-47.749,9.069-65.434,24.035V70.728
                     C358.159,70.599,358.926,70.476,359.723,70.476z M390.873,364.519V245.241c0-1.07,0.615-2.071,1.586-2.521
                     c0.981-0.483,2.13-0.365,2.981,0.307l93.393,59.623c0.666,0.556,1.065,1.376,1.065,2.215c0,0.841-0.399,1.67-1.065,2.215
-                    l-93.397,59.628c-0.509,0.4-1.114,0.61-1.743,0.61l-1.233-0.289C391.488,366.588,390.873,365.585,390.873,364.519z" />
-                </g>
-            </svg>
-        </span>
-    `;
+                    l-93.397,59.628c-0.509,0.4-1.114,0.61-1.743,0.61l-1.233-0.289C391.488,366.588,390.873,365.585,390.873,364.519z`);
+    icon.appendChild(iconPath);
+    barBtn.appendChild(icon);
+    bar.appendChild(barBtn);
 
     wrapper.style.cssText = "max-height: 70vh; max-width: 95vw; overflow: auto;";
     bar.style.cssText = "position: sticky; top: 0; text-align: right; pointer-events: none;";
@@ -500,7 +517,7 @@
     // 样式 / styles
     const style = document.createElement("style");
 
-    style.innerHTML = `
+    style.textContent = `
         .number-indicator{
             position:relative;
             pointer-events: auto;
@@ -580,8 +597,6 @@
 
     wrapper.appendChild(style);
 
-    const barBtn = bar.querySelector(".number-indicator");
-
     // 关于显隐和移动 / visibility and dragging
 
     (async function () {
@@ -592,16 +607,19 @@
         let x = await mgmapi.getValue("x", 10);
         let y = await mgmapi.getValue("y", 10);
 
-        function place(right, top) {
-            x = Math.max(0, Math.min(innerWidth - 50, right));
-            y = Math.max(0, Math.min(innerHeight - 50, top));
-            rootDiv.style.right = `${x}px`;
-            rootDiv.style.top = `${y}px`;
-            wrapper.style.maxHeight = `min(70vh, ${innerHeight - y}px)`;
-            wrapper.style.maxWidth = `${innerWidth - x}px`;
+        // x and y stay where the user put the panel; only what is shown is clamped,
+        // so a window that shrinks and grows back returns the panel to its place.
+        function place() {
+            const right = Math.max(0, Math.min(innerWidth - 50, x));
+            const top = Math.max(0, Math.min(innerHeight - 50, y));
+            rootDiv.style.right = `${right}px`;
+            rootDiv.style.top = `${top}px`;
+            wrapper.style.maxHeight = `min(70vh, ${innerHeight - top}px)`;
+            wrapper.style.maxWidth = `${innerWidth - right}px`;
+            return { right, top };
         }
-        place(x, y);
-        window.addEventListener("resize", () => place(x, y));
+        place();
+        window.addEventListener("resize", place);
 
         function toggle() {
             shown = !shown;
@@ -623,7 +641,8 @@
         barBtn.addEventListener("pointerdown", e => {
             if (!e.isPrimary || e.button !== 0) return;
             barBtn.setPointerCapture(e.pointerId);
-            drag = { id: e.pointerId, x, y, startX: e.clientX, startY: e.clientY };
+            const { right, top } = place();
+            drag = { id: e.pointerId, right, top, startX: e.clientX, startY: e.clientY };
         });
         barBtn.addEventListener("pointermove", e => {
             if (drag?.id !== e.pointerId) return;
@@ -631,7 +650,9 @@
             const dy = e.clientY - drag.startY;
             if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 5) return;
             drag.moved = true;
-            place(drag.x - dx, drag.y + dy);
+            x = drag.right - dx;
+            y = drag.top + dy;
+            ({ right: x, top: y } = place());
         });
         barBtn.addEventListener("pointerup", e => {
             if (drag?.id !== e.pointerId) return;
