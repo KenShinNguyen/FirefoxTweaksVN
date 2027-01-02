@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Handlers Helper
 // @namespace    https://github.com/KenShinNguyen/FirefoxTweaksVN
-// @version      3.12.0
+// @version      3.12.1
 // @description  Gesture helper for protocol_hook.lua / mpv
 // @author       KenShinNguyen
 // @homepageURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/tree/main/userscript
@@ -10,13 +10,15 @@
 // @match        *://*/*
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @grant        GM_deleteValue
 // @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_addValueChangeListener
 // ==/UserScript==
 
+// Generated from tools/handlers-helper/source.js, which both editions share. Edit that file and run
+// node tools/handlers-helper/build.cjs, or the change is lost with the next build.
+//
 // Gestures
 //   drag a link/image/video and drop it in a direction -> hand its URL to mpv://
 //   hold the right button on a link (200ms) -> collect it, drop any link afterwards to send the whole batch
@@ -912,26 +914,18 @@ if (isTopFrame && (location.hostname === 'www.youtube.com' || location.hostname 
   let isMobile = location.hostname === 'm.youtube.com';
   // Registered outside menuIds: these do not change with the settings, and refreshMenu() rebuilds
   // only what buildMenu() puts there.
-  function addSwitchCommand(s, url, b) {
+  // YouTube itself remembers the choice, from persist_app in the URL.
+  function addSwitchCommand(s, url) {
     GM_registerMenuCommand(s, function() {
-      if (b == true) {
-        if (url.indexOf('m.youtube.com') != -1) {
-          GM_setValue('hh_mobile', true);
-        } else if (url.indexOf('www.youtube.com') != -1) {
-          GM_setValue('hh_mobile', false);
-        }
-      } else {
-        GM_deleteValue('hh_mobile');
-      }
       location.replace(url);
     });
   }
   if (!isMobile) {
-    addSwitchCommand('Switch to YouTube Mobile persistently', 'https://m.youtube.com/?persist_app=1&app=m', true);
-    addSwitchCommand('Switch to YouTube Mobile temporarily', 'https://m.youtube.com/?persist_app=0&app=m', false);
+    addSwitchCommand('Switch to YouTube Mobile persistently', 'https://m.youtube.com/?persist_app=1&app=m');
+    addSwitchCommand('Switch to YouTube Mobile temporarily', 'https://m.youtube.com/?persist_app=0&app=m');
   } else {
-    addSwitchCommand('Switch to YouTube Desktop persistently', 'https://www.youtube.com/?persist_app=1&app=desktop', true);
-    addSwitchCommand('Switch to YouTube Desktop temporarily', 'https://www.youtube.com/?persist_app=0&app=desktop', false);
+    addSwitchCommand('Switch to YouTube Desktop persistently', 'https://www.youtube.com/?persist_app=1&app=desktop');
+    addSwitchCommand('Switch to YouTube Desktop temporarily', 'https://www.youtube.com/?persist_app=0&app=desktop');
     GM_addStyle('ytm-rich-item-renderer {width: 33%!important;margin: 1px!important;padding: 0px!important;}');
   }
 }

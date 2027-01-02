@@ -33,6 +33,9 @@ jobs:
       - name: Userscript metadata
         run: node tools/check-userscripts.cjs HEAD^
 
+      - name: Handlers Helper editions match their source
+        run: node tools/handlers-helper/build.cjs --check
+
       # LuaJIT is what mpv embeds, so this is the parser the script meets there.
       - name: Lua syntax
         run: |
