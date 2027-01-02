@@ -26,7 +26,7 @@ Nếu đã cài một script từ trước mà trình quản lý không báo b�
 | --- | --- |
 | [Handlers Helper](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/Handlers%20Helper.user.js) | Kéo thả link, ảnh, video sang mpv (Windows, Linux). [Hướng dẫn](userscript/Handlers%20Helper.md) |
 | [Handlers Helper (macOS)](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/Handlers%20Helper%20macOS.user.js) | Bản dành cho macOS, chỉ cài một trong hai |
-| [MPV-M3U8 Video Detector](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/m3u8.user.js) | Tìm link HLS, DASH và video trên trang, mở bằng mpv hoặc tải về |
+| [MPV-M3U8 Video Detector](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/m3u8.user.js) | Tìm link HLS, DASH và video trên trang, mở bằng mpv hoặc tải bằng yt-dlp. Tắt được theo từng trang |
 | [Maximize Video](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/maximizevideo.user.js) | Phóng video kín cửa sổ, hình trong hình |
 | [YouTube CPU Tamer](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/youtubecputamer.user.js) | Gom tác vụ hẹn giờ của YouTube để giảm tải CPU |
 | [YouTube JS Engine Tamer](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/youtubejsenginetamer.user.js) | Vá mã JavaScript của YouTube cho nhẹ hơn. Không tự cập nhật. [Kiến trúc](userscript/youtubejsenginetamer.ARCHITECTURE.md) |
