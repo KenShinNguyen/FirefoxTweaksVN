@@ -41,6 +41,8 @@ Nếu đã cài một script từ trước mà trình quản lý không báo b�
 
 Khi sửa một script, hãy tăng `@version`. CI chạy `node tools/check-userscripts.cjs` và báo lỗi nếu quên.
 
+Hai bản Handlers Helper được sinh từ `tools/handlers-helper/source.js`. Hãy sửa tệp đó rồi chạy `node tools/handlers-helper/build.cjs`, đừng sửa thẳng hai tệp trong `userscript`.
+
 # Source
 [Firefox's Best Addon Collection & Tweak](https://voz.vn/t/tong-hop-nhung-addon-chat-cho-firefox-chromium.682181/)
 
