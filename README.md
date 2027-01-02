@@ -34,7 +34,7 @@ Nếu đã cài một script từ trước mà trình quản lý không báo b�
 | [PreventPageVisibilityAuto](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/disablepagevisibilityauto.user.js) | Không cho trang biết bạn đã chuyển tab |
 | [TextZoomAuto](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/textzoomauto.user.js) | Ép cỡ chữ theo từng trang |
 | [InstantPage Super Lite](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/instantpagesuperlite.user.js) | Tải trước trang khi rê chuột lên link |
-| [Lazyloadfier](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js) | Hoãn tải ảnh, video, iframe cho tới khi cuộn tới |
+| [Lazyloadfier](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js) | Hoãn tải video, âm thanh và ảnh do trang chèn thêm cho tới khi cuộn tới gần |
 | [Toggle Fullscreen Button](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/fullscreenbuttonmobile.user.js) | Chạm ba lần hoặc chạm ba ngón để bật/tắt toàn màn hình |
 | [Fullscreen Hotkey Mobile YouTube](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/mobileyoutubefullscreenhotkey.user.js) | Phím F bật/tắt toàn màn hình trên m.youtube.com |
 | [Bypass All Shortlinks](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/skipads.user.js) | Bỏ qua trang rút gọn link. Cập nhật từ Greasy Fork |

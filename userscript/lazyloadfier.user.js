@@ -3,154 +3,67 @@
 // @namespace   Lazyloadfier Userscript - Violentmonkey Scripts
 // @match       *://*/*
 // @grant       none
-// @version     1.1
+// @version     2.0
 // @run-at      document-start
 // @author      -
-// @description Delay images, media and frames until they scroll into view.
-// @description:vi Hoãn tải ảnh, video và iframe cho tới khi cuộn tới.
+// @description Delay video, audio and the images a page adds later until they scroll near the view.
+// @description:vi Hoãn tải video, âm thanh và ảnh do trang chèn thêm cho tới khi cuộn tới gần.
 // @homepageURL https://github.com/KenShinNguyen/FirefoxTweaksVN
 // @supportURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/issues
 // @downloadURL https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js
 // @updateURL   https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js
 // ==/UserScript==
 
-/* global document, addEventListener, MutationObserver, IntersectionObserver, innerHeight, innerWidth, setTimeout, clearTimeout */
+// Measured in Firefox 162 and Chromium: nothing here makes an element load twice.
+//   Images the page adds by script wait, through the browser's own lazy loading.
+//   Images in the HTML itself are requested before a userscript can see them. Swapping their src
+//   out, as 1.x did, often only added a second request, so they are left to load.
+//   Frames are already loading when they show up, and changing one then loads it again.
+(() => {
+  'use strict';
 
-const SRC_ATTRIBUTE_NAME = "src";
-const SRCSET_ATTRIBUTE_NAME = "srcset";
-const POSTER_ATTRIBUTE_NAME = "poster";
-const LOADING_ATTRIBUTE_NAME = "loading";
-const LAZY_LOADING_ATTRIBUTE_VALUE = "lazy";
-const IMG_TAG_NAME = "IMG";
-const VIDEO_TAG_NAME = "VIDEO";
-const AUDIO_TAG_NAME = "AUDIO";
-const SOURCE_TAG_NAME = "SOURCE";
-const IFRAME_TAG_NAME = "IFRAME";
-const FRAME_TAG_NAME = "FRAME";
-const EMBED_TAG_NAME = "EMBED";
-const TAG_NAMES_WITH_SRC_ATTRIBUTE = new Set([IMG_TAG_NAME, VIDEO_TAG_NAME, AUDIO_TAG_NAME, SOURCE_TAG_NAME, IFRAME_TAG_NAME, FRAME_TAG_NAME, EMBED_TAG_NAME]);
-const TAG_NAMES_WITH_SRCSET_ATTRIBUTE = new Set([IMG_TAG_NAME, SOURCE_TAG_NAME]);
-const TAG_NAMES_WITH_POSTER_ATTRIBUTE = new Set([VIDEO_TAG_NAME]);
-const OBSERVED_TAGS_SELECTOR = Array.from(TAG_NAMES_WITH_SRC_ATTRIBUTE).join(",");
-const UNSENT_READY_STATE = 0;
-const DOM_CONTENT_LOADED_EVENT = "DOMContentLoaded";
-const EMPTY_DEFAULT_DATA_URI = "data:,";
-const EMPTY_IMAGE_DATA_URI = "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
-const EMPTY_TEXT_DATA_URI = "data:text/plain,";
-const EMPTY_DATA_URI = new Map([
-    [VIDEO_TAG_NAME, EMPTY_DEFAULT_DATA_URI],
-    [AUDIO_TAG_NAME, EMPTY_DEFAULT_DATA_URI],
-    [SOURCE_TAG_NAME, EMPTY_IMAGE_DATA_URI],
-    [IMG_TAG_NAME, EMPTY_IMAGE_DATA_URI],
-    [IFRAME_TAG_NAME, EMPTY_TEXT_DATA_URI],
-    [FRAME_TAG_NAME, EMPTY_TEXT_DATA_URI],
-    [EMBED_TAG_NAME, EMPTY_TEXT_DATA_URI]
-]);
-const MUTATION_OBSERVER_OPTIONS = { childList: true, subtree: true };
-const MINIMUM_INTERSECTION_RATIO = 0;
-const MUTATION_OBSERVER_TIMEOUT = 2500;
+  const SELECTOR = 'img, video, audio';
+  const MARGIN = '600px'; // start loading media this far before it scrolls into view
 
-observeDocumentMutations();
+  function delayImage(img) {
+    // An explicit choice by the page wins, and so does an image it marked as important.
+    if (img.hasAttribute('loading') || img.getAttribute('fetchpriority') === 'high') return;
+    img.loading = 'lazy';
+  }
 
-function observeDocumentMutations() {
-    const disconnectObserverTimeout = {};
-    const mutationObserver = new MutationObserver(mutationsList => mutationObserverCallback(mutationsList, callDeferDisconnectObserver));
-    mutationObserver.observe(document, MUTATION_OBSERVER_OPTIONS);
-    addEventListener(DOM_CONTENT_LOADED_EVENT, callDeferDisconnectObserver);
-
-    function callDeferDisconnectObserver() {
-        deferDisconnectObserver(mutationObserver, disconnectObserverTimeout);
+  // The page's own preload value, given back once the element is near.
+  const waiting = new WeakMap();
+  const nearby = new IntersectionObserver(entries => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      nearby.unobserve(target);
+      const preload = waiting.get(target);
+      waiting.delete(target);
+      // The page may have changed it meanwhile.
+      if (target.getAttribute('preload') !== 'none') continue;
+      if (preload === null) target.removeAttribute('preload');
+      else target.setAttribute('preload', preload);
     }
-}
+  }, { rootMargin: MARGIN });
 
-function deferDisconnectObserver(mutationObserver, disconnectObserverTimeout) {
-    if (disconnectObserverTimeout.id) {
-        clearTimeout(disconnectObserverTimeout.id);
+  function delayMedia(media) {
+    if (waiting.has(media) || media.autoplay || media.readyState || !media.paused) return;
+    const preload = media.getAttribute('preload');
+    if (preload === 'none') return;
+    waiting.set(media, preload);
+    media.setAttribute('preload', 'none');
+    nearby.observe(media);
+  }
+
+  const delay = element => element.localName === 'img' ? delayImage(element) : delayMedia(element);
+
+  new MutationObserver(records => {
+    for (const { addedNodes } of records) {
+      for (const node of addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches(SELECTOR)) delay(node);
+        else if (node.firstElementChild) node.querySelectorAll(SELECTOR).forEach(delay);
+      }
     }
-    disconnectObserverTimeout.id = setTimeout(() => mutationObserver.disconnect(), MUTATION_OBSERVER_TIMEOUT);
-}
-
-function mutationObserverCallback(mutationsList, onProgressCallback) {
-    const observedNodes = getObservedNodes(mutationsList);
-    if (observedNodes.length) {
-        observedNodes.forEach(observeNodeIntersection);
-        onProgressCallback(observedNodes);
-    }
-}
-
-function getObservedNodes(mutationsList) {
-    const observedNodes = [];
-    mutationsList.forEach(mutationRecord => {
-        const newNodes = new Set(mutationRecord.addedNodes);
-        newNodes.forEach(node => {
-            if (node.querySelectorAll) {
-                node.querySelectorAll(OBSERVED_TAGS_SELECTOR).forEach(node => newNodes.add(node));
-            }
-        });
-        observedNodes.splice(0, 0, ...Array.from(newNodes).filter(matchObservedNode));
-    });
-    return observedNodes;
-}
-
-function matchObservedNode(node) {
-    return TAG_NAMES_WITH_SRC_ATTRIBUTE.has(node.tagName) &&
-        nodeIsHidden(node) &&
-        node[LOADING_ATTRIBUTE_NAME] != LAZY_LOADING_ATTRIBUTE_VALUE;
-}
-
-function nodeIsHidden(node) {
-    const boundingClientRect = node.getBoundingClientRect();
-    return boundingClientRect.bottom < 0 ||
-        boundingClientRect.top > innerHeight ||
-        boundingClientRect.left < 0 ||
-        boundingClientRect.right > innerWidth;
-}
-
-function observeNodeIntersection(node) {
-    const src = resetSource(node, SRC_ATTRIBUTE_NAME);
-    const srcset = resetSource(node, SRCSET_ATTRIBUTE_NAME);
-    const poster = resetSource(node, POSTER_ATTRIBUTE_NAME);
-    const intersectionObserver = new IntersectionObserver((entries, observer) => intersectionObserverCallback(entries, node, observer, { src, srcset, poster }));
-    intersectionObserver.observe(node.tagName == SOURCE_TAG_NAME ? node.parentElement : node);
-}
-
-function intersectionObserverCallback(entries, node, observer, values) {
-    const entry = entries[0];
-    if (entry) {
-        if (entry.intersectionRatio > MINIMUM_INTERSECTION_RATIO) {
-            replaceSource(node, values);
-            observer.disconnect();
-        }
-    }
-}
-
-function replaceSource(node, values) {
-    setSource(node, SRC_ATTRIBUTE_NAME, values.src);
-    if (TAG_NAMES_WITH_SRCSET_ATTRIBUTE.has(node.tagName)) {
-        setSource(node, SRCSET_ATTRIBUTE_NAME, values.srcset);
-    }
-    if (TAG_NAMES_WITH_POSTER_ATTRIBUTE.has(node.tagName)) {
-        setSource(node, POSTER_ATTRIBUTE_NAME, values.poster);
-    }
-}
-
-function resetSource(node, attributeName) {
-    const originalValue = node[attributeName];
-    if (originalValue) {
-        node[attributeName] = EMPTY_DATA_URI.get(node.tagName);
-        return originalValue;
-    }
-}
-
-function setSource(node, attributeName, value) {
-    if (node[attributeName] == EMPTY_DATA_URI.get(node.tagName)) {
-        if (value) {
-            node[attributeName] = value;
-        } else {
-            node.removeAttribute(attributeName);
-            if (node.readyState === UNSENT_READY_STATE) {
-                node.load();
-            }
-        }
-    }
-}
+  }).observe(document, { childList: true, subtree: true });
+})();
