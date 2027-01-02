@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer (FirefoxTweaksVN fork)
 // @name:zh-CN  YouTube JS Engine Tamer (FirefoxTweaksVN fork)
 // @namespace   FirefoxTweaksVN
-// @version     0.42.25-vn1
+// @version     0.43.22-vn1
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -26,48 +26,48 @@
 //
 // ==/UserScript==
 
-// Fork of https://greasyfork.org/scripts/473972 (upstream v0.42.25, MIT, by CY Fung).
+// Fork of https://greasyfork.org/scripts/473972 (upstream v0.43.22, MIT, by CY Fung).
 // No @updateURL / @downloadURL on purpose: the userscript manager must not
 // silently replace this file with upstream and drop the patches below.
+//
+// To merge a newer upstream: its history is 473972.user.js in
+// https://github.com/cyfung1031/userscript-supports. Three-way merge against the version named
+// above (commit dc1207c), then diff the result with upstream: only the changes below may remain.
 //
 // Changes against upstream, all marked with `[VN fork]` in the source:
 //   1. FIX_error_many_stack / SCRIPTLET_REMOVE_PRUNE_propNeedles turned off -
 //      upstream reaches into uBlock Origin's json-prune scriptlet internals and
 //      neutralises them; that also stops upstream from replacing JSON.parse.
-//   2. FULLY_REMOVE_ALL_EVENT_LISTENERS / MEMORY_RELEASE_MAP_SET_REMOVE_NODE
-//      turned off - their only consumer sits behind MEMORY_RELEASE_NF00, which
-//      upstream ships disabled, so they only taxed every addEventListener /
-//      Set.add / Map.set on the page.
+//   2. MEMORY_RELEASE_MAP_SET_REMOVE_NODE turned off - its only consumer sits
+//      behind MEMORY_RELEASE_NF00, which upstream ships disabled.
 //   3. OVERRIDE_isConnected added (off) - the upstream getter replaced the
 //      native Node.prototype.isConnected fast path with a flag that is never set.
-//   4. Node.prototype.removeChild: the internalByPass latch is released in a
-//      `finally`, and childNodes.indexOf is used only when it exists.
-//   5. Node.prototype.appendChild: only a fragment with no child nodes at all is
-//      skipped; a comment-only fragment is appended like the DOM requires.
-//   6. requestIdleCallback: the callback runs directly once the page has loaded,
+//   4. Node.prototype.appendChild: only a fragment with no child nodes at all is
+//      skipped; a comment-only fragment is appended like the DOM requires. Upstream
+//      has turned the whole patch off since 0.43 (CHANGE_appendChild), and so has this fork.
+//   5. requestIdleCallback: the callback runs directly once the page has loaded,
 //      so the IdleDeadline handed to it is still valid.
-//   7. copyPreviousContiuationToIgnored374: `.size` instead of `.length`, and the
-//      Set is iterated by value instead of being destructured as a pair. This is the
-//      one change that revives logic that never ran upstream, so it sits behind
-//      FIX_CONTINUATION_IGNORE_COPY and can be switched back off.
-//   8. Object.prototype.root / __CE_shadowRoot are defined configurable so they
+//   6. Object.prototype.root / __CE_shadowRoot are defined configurable so they
 //      can be removed again.
-//   9. The configuration block is regrouped into core / experimental / memory / debug.
-//      Same flags, same values, only the order and the comments changed.
-//  10. The element-pool probe restores Map.prototype.get / Set.prototype.has in a
+//   7. The configuration block is regrouped into core / experimental / memory / debug.
+//      Apart from the flags above it has the same flags and values as upstream.
+//   8. The element-pool probe restores Map.prototype.get / Set.prototype.has in a
 //      `finally`, so a throw cannot leave the page running on the probe's wrappers.
-//  11. propChecker() returns a verdict instead of only warning; STRICT_PROP_CHECK
+//   9. propChecker() returns a verdict instead of only warning; STRICT_PROP_CHECK
 //      turns it into a real gate, and DEBUG_FN_INTEGRITY prints the fingerprints
 //      needed to pin something stronger than arity.
-//  12. stampedNodes / stampedFragment entries are evicted through a
-//      FinalizationRegistry (STAMPED_MAP_EVICTION) instead of growing for the life
-//      of the tab, and the window.showXxx debug helpers only reach the global
-//      namespace when DEBUG_EXPOSE_GLOBALS is on.
+//  10. The window.showXxx debug helpers only reach the global namespace when
+//      DEBUG_EXPOSE_GLOBALS is on.
+//
+// Upstream has since made three of this fork's earlier fixes itself: the removeChild latch, the
+// dead copyPreviousContiuationToIgnored374, and the eviction of stampedNodes / stampedFragment.
 
 (() => {
 
   /** @type {WeakMapConstructor} */
   const WeakMap = window.WeakMapOriginal || window.WeakMap;
+  const EventTarget_F = EventTarget;
+  const Object_ = Object;
 
   // ---------------------------------------------------------------------------
   //  Configuration
@@ -75,14 +75,13 @@
   //  [VN fork] Same flags as upstream, regrouped so the shape of the script is
   //  readable from the top: what it patches (core), what is still being tried
   //  out (experimental), what it does about memory, and what only logs (debug).
-  //  Only the order and the comments changed - no flag was added, removed or
-  //  given a different value here.
+  //  Flags whose value differs from upstream carry a [VN fork] comment.
   // ---------------------------------------------------------------------------
 
   // ===== CORE PATCHES / DOM ==================================================
   // Native DOM surface: node insertion & removal, network, storage, style and layout.
 
-  const CHANGE_appendChild = true; // discussions#236759
+  const CHANGE_appendChild = false; // discussions#236759; set false in 2026.10.04
   const FIX_removeChild = true;
   const OVERRIDE_isConnected = false; // [VN fork] upstream always installs this getter, yet Node.isConnectedOverrided is never assigned anywhere
   const FIX_XHR_REQUESTING = true;
@@ -180,14 +179,14 @@
   const FIX_doIdomRender = true;
   const FIX_SHADY_METHODS = true;
   const FIX_FRAGEMENT_HOST = true;
-  const FIX_ytdExpander_childrenChanged = true;
+  const FIX_ytdExpander_childrenChanged = false; // yt code changed - disabled since 2026.10.08
   const FIX_ytAction_ = true; // ytd-app
   const FIX_onVideoDataChange = false;
   // const FIX_onClick = true;
-  const FIX_onStateChange = true;
-  const FIX_onLoopRangeChange = true;
+  const FIX_onStateChange = false; // set false in 2026.10.04
+  const FIX_onLoopRangeChange = false; // set false in 2026.10.04
   // const FIX_maybeUpdateFlexibleMenu = true; // ytd-menu-renderer
-  const FIX_VideoEVENTS_v2 = true; // true might cause bug in switching page
+  const FIX_VideoEVENTS_v2 = false; // true might cause bug in switching page // set false in 2026.10.04
   const FIX_DOM_IF_DETACH = true;
   const FIX_DOM_IF_TEMPLATE = true;
   const FIX_DOM_IFREPEAT_RenderDebouncerChange_SET_TO_PROPNAME = true; // default true. false might be required for future change
@@ -195,6 +194,15 @@
   const FIX_ROLLING_NUMBER_UPDATE = true;
   // const stampDomArray_MemoryFix_Flag001 = false;
   const XFlag = true; // root issue tbc
+
+  // ===== CORE PATCHES / Navigation and page state ============================
+  // What YouTube shows, or keeps, after moving from one page or video to the next.
+
+  const HISTORY_CACHE_MAX_PAGES = 10; // YouTube keeps the full responses of the last 100 pages for the back button. The older pages are requested again. (0 = no change)
+  const FIX_HISTORY_WRONG_PAGE = true; // Back/Forward pressed quickly: the previous page was shown under the URL of another page (e.g. search results in /watch, no video)
+  const FIX_SEARCH_PAGE_TITLE = true; // the tab kept the title of the video after going back to the search results
+  const FIX_OBSOLETE_LIVE_METADATA = true; // the title (and view count, date, description) of the previous live stream was shown in the next video
+  const FIX_PLAYER_WATERMARK_MISSING = true; // the channel watermark was sometimes not shown after changing the video
 
   // ===== EXPERIMENTAL / template binding =====================================
   // Rebinding stamped templates. Upstream marks this area as unfinished.
@@ -204,10 +212,6 @@
   // ===== EXPERIMENTAL / continuation ignore ==================================
   // De-duplicating fetchUpdatedMetadata continuations (like / view counters).
 
-  // [VN fork] copyPreviousContiuationToIgnored374() never ran upstream (see fix 7 in the header).
-  // Repairing it puts that continuation de-duplication back in play; set this to false to keep
-  // upstream's effective behaviour if like/view counters start refusing to update.
-  const FIX_CONTINUATION_IGNORE_COPY = true;
   const FIX_avoid_incorrect_video_meta = true; // [legacy feature for rolling number fixing] 2025.05.10 - obsoleted -> y.fetchUpdatedMetadata(t, e.continuation)
   const FIX_avoid_incorrect_video_meta_emitterBehavior = true; // [legacy feature for rolling number fixing] 2025.05.10 - obsoleted -> y.fetchUpdatedMetadata(t, e.continuation)
 
@@ -243,15 +247,13 @@
 
   const FIX_stampDomArray_ = true; // v0.30.0
   const FIX_stampDomArray = FIX_stampDomArray_ && typeof WeakRef === "function" && typeof FinalizationRegistry === "function";
-  const STAMPED_MAP_EVICTION = true; // [VN fork] drop stampedNodes / stampedFragment entries once the collector takes the node
   const MEMORY_RELEASE_NF00 = false; // need investigation of the implementation (no time) -> disable
 
   // ===== MEMORY / cleanup ====================================================
   // Eager teardown of listeners, maps and component properties.
 
   const MEMORY_RELEASE_MAP_SET_REMOVE_NODE = false; // [VN fork] upstream default true; only read behind MEMORY_RELEASE_NF00 (false) and by the showNM00/testNM00 debug helpers
-  const FULLY_REMOVE_ALL_EVENT_LISTENERS = false; // [VN fork] upstream default true, but requires MEMORY_RELEASE_NF00 which is false -> records every listener for nothing
-  const FUZZY_EVENT_LISTENER_REMOVAL = true;
+  const FULLY_REMOVE_ALL_EVENT_LISTENERS = false; // require MEMORY_RELEASE_NF00
   const ENHANCE_DOMIF_TEARDOWN = true; // require MEMORY_RELEASE_NF00
   const PROP_OverReInclusion_AVOID = true;
   const PROP_OverReInclusion_LIST = new Set([
@@ -335,6 +337,27 @@
 
   ]);
 
+  // ===== MEMORY / leaks in YouTube's own code ================================
+  // References YouTube keeps to elements and pages that are already gone.
+
+  const FIX_CHAT_FRAME_LEAKAGE = true; // the previous live chat pages were kept by window.top["havuokmhhs-*"]
+  const FIX_OBSERVED_COMPONENTS_LEAKAGE = true; // the previous engagement panels were kept by ytd-watch-flexy
+  const FIX_LAST_HOST_ELEMENT_LEAKAGE = true; // the last created element of every component (with its whole DOM tree) was kept by the prototype of the component
+  const FIX_STAMPER_CACHE_LEAKAGE = true; // the removed lists were kept by the global cache of the stamper
+  const FIX_DOM_REPEAT_TEMPLATE_LEAKAGE = true; // the first dom-repeat of every template (with its whole DOM tree) was kept by the cached class of the template
+  const FIX_PLAYER_ANNOTATION_LEAKAGE = true; // the player kept the annotations (channel watermark and cards, with the video data) of every video watched
+  const FIX_LAZY_LIST_SCROLL_LEAKAGE = true; // the removed lists (with the whole DOM tree) were kept until the next scroll of the page
+  const FIX_UNLOAD_CALLBACK_LEAKAGE = true; // every ad component (with its whole DOM tree) was kept by the callbacks for page unload
+  const FIX_VISIBILITY_HANDLERS_LEAKAGE = true; // the removed elements were kept by the visibility observer if they had never been visible
+  const FIX_FLATTENED_NODES_LEAKAGE = true; // the replaced elements (e.g. the video cards of previous channel tab) were kept by the outer control flow component
+  const SHARE_COMPONENT_ACCESSORS = true; // YouTube defines the same getters & setters (up to ~140) for every single element. Use one set for each component.
+
+  // ===== MEMORY / background tabs ============================================
+  // What keeps the browser from freezing a hidden YouTube tab.
+
+  const FIX_HIDDEN_TAB_WEB_LOCK = true; // every YouTube tab waits for the lock of the offline downloads forever. The browser cannot freeze a background tab which holds or waits for a lock.
+  const FIX_IDLE_DATABASE_CONNECTIONS = true; // YouTube never closes its databases (~12 connections per tab). Close the idle ones in the background tab. YouTube opens them again when needed.
+
   // ===== DEBUG - OFF by default ==============================================
   // Logging only. Every flag here must stay false in a shipped build.
 
@@ -391,7 +414,7 @@
 
   // const setImmediate = ((self || 0).jmt || 0).setImmediate;
   /** @type {(f: ()=>{})=>{}} */
-  const nextBrowserTick_ = nextBrowserTick;
+  const nextBrowserTick_ = typeof nextBrowserTick !== 'undefined' ? nextBrowserTick : null;
   if (typeof nextBrowserTick_ !== "function" || (nextBrowserTick_.version || 0) < 2) {
     console.log('nextBrowserTick is not found.');
     return;
@@ -401,12 +424,16 @@
 
   let _x69;
   try {
-    _x69 = document.createAttributeNS("http://www.w3.org/2000/svg", "nil").addEventListener;
+    _x69 = EventTarget_F.prototype.addEventListener;
   } catch (e) { }
   const pureAddEventListener = _x69;
   if (!pureAddEventListener) return console.warn("pureAddEventListener cannot be obtained.");
 
   const Promise = (async () => { })().constructor;
+  const reflectApply = Reflect.apply;
+  const objectHasOwn = Object.hasOwn || ((object, property) => {
+    return reflectApply(Object.prototype.hasOwnProperty, object, property);
+  });
 
   const PromiseExternal = ((resolve_, reject_) => {
     const h = (resolve, reject) => { resolve_ = resolve; reject_ = reject };
@@ -447,20 +474,6 @@
 
   /** @type { typeof HTMLElement } */
   const HTMLElement_ = Reflect.getPrototypeOf(HTMLTitleElement);
-  const nativeAppendE = HTMLElement_.prototype.append;
-  const nativeRemoveE = HTMLElement_.prototype.remove;
-  const DocumentFragment_ = DocumentFragment;
-  const nativeAppendD = DocumentFragment_.prototype.append;
-  const Node_ = Node;
-
-  /**
-    @param {number} x
-    @param {number} d */
-  const toFixed2 = (x, d) => {
-    let t = x.toFixed(d);
-    let y = `${+t}`;
-    return y.length > t.length ? t : y;
-  }
 
   // [VN fork] returns whether every method still has the expected arity, so the result can gate
   // a patch instead of only reaching the console. Arity is a weak invariant - a minified rewrite
@@ -489,6 +502,41 @@
 
   const isChatRoomURL = location.pathname.startsWith('/live_chat');
 
+  // In the chat frame, YouTube loads scheduler.js before setting EXPERIMENT_FLAGS.
+  // If an adblocker scriptlet has trapped EXPERIMENT_FLAGS (key exists but no value yet), scheduler.js throws an error and no scheduler is created.
+  // The scriptlet can be executed at any time before scheduler.js, and it cannot work if a value is given before its execution.
+  // Therefore the empty object is given only when scheduler.js reads the config. YouTube will replace it with the actual flags later.
+  if (isChatRoomURL) {
+    const hookConfig = () => {
+      if (document.readyState === 'loading' && !document.querySelector('script[src*="/scheduler.js"]')) return;
+      configObserver.disconnect();
+      const isYtConfig = !!(window.yt || 0).config_;
+      const owner = isYtConfig ? window.yt : window.ytcfg;
+      const key = isYtConfig ? 'config_' : 'data_';
+      const pd = owner ? Object.getOwnPropertyDescriptor(owner, key) : null;
+      if (!pd || !pd.configurable) return;
+      const restore = () => Object.defineProperty(owner, key, pd);
+      const cfg = owner[key];
+      Object.defineProperty(owner, key, {
+        get() {
+          if (((document.currentScript || 0).src || '').includes('/scheduler.js')) {
+            restore();
+            if (cfg && 'EXPERIMENT_FLAGS' in cfg && !cfg.EXPERIMENT_FLAGS) cfg.EXPERIMENT_FLAGS = {};
+          }
+          return cfg;
+        },
+        set(nv) {
+          restore();
+          owner[key] = nv;
+        },
+        configurable: true,
+        enumerable: true
+      });
+    };
+    const configObserver = new MutationObserver(hookConfig);
+    configObserver.observe(document, { childList: true, subtree: true });
+  }
+
 
   const TRANSLATE_DEBUG = false;
 
@@ -508,7 +556,7 @@
       const get = function () {
         const overrided = Node.isConnectedOverrided;
         if (typeof overrided === 'boolean') return overrided;
-        return get_.call(this);
+        return reflectApply(get_, this, []);
       }
       Object.defineProperty(Node.prototype, 'isConnected', {
         ...pdConnected,
@@ -523,7 +571,7 @@
   _nmMap.add = _nmMap.addOriginal || _nmMap.add;
   const _nmMapV = new Set();
   _nmMapV.add = _nmMapV.addOriginal || _nmMapV.add;
-  if (MEMORY_RELEASE_MAP_SET_REMOVE_NODE && !Set.prototype.addOriginal && !Map.prototype.setOriginal) {
+  if (MEMORY_RELEASE_NF00 && MEMORY_RELEASE_MAP_SET_REMOVE_NODE && !Set.prototype.addOriginal && !Map.prototype.setOriginal) {
     const Node_ = Node;
     Set.prototype.addOriginal = Set.prototype.add;
     Set.prototype.add = function (n) {
@@ -589,12 +637,12 @@
 
     Set.prototype.has = function (a) {
       if (a === 'dummy-4718') return false; // false to allow re-use?
-      return setHas.call(this, a);
+      return reflectApply(setHas, this, [a]);
     }
 
     Map.prototype.get = function (a) {
       if (a === 'dummy-4718') qcMap = this;
-      return mapGet.call(this, a);
+      return reflectApply(mapGet, this, [a]);
     };
     // [VN fork] Map.prototype.get / Set.prototype.has are live for the duration of this one
     // synchronous call. Upstream restored them on the normal path only, so a throw from the
@@ -640,7 +688,7 @@
         }
 
         qcMap.set = function (b, c) {
-          if (!this.__qcMap8781__) return Map.prototype.set.call(this, b, c);
+          if (!this.__qcMap8781__) return reflectApply(Map.prototype.set, this, [b, c]);
 
           setArrayC(c);
 
@@ -653,9 +701,11 @@
             cleaning(this);
           }
 
+          return this;
+
         }
         qcMap.get = function (b) {
-          if (!this.__qcMap8781__) return Map.prototype.get.call(this, b);
+          if (!this.__qcMap8781__) return reflectApply(Map.prototype.get, this, [b]);
 
           // console.log('qcMap.get', b);
 
@@ -684,8 +734,9 @@
 
   }
 
+  // __renderPath522__ is only for the debug of MEMORY_RELEASE_NF00
   const renderPathMake = (elements) => {
-    if(!elements) return;
+    if (!MEMORY_RELEASE_NF00 || !elements) return;
     if (!elements.length) elements = [elements];
     const s = new Set();
     s.add = s.addOriginal || s.add;
@@ -738,8 +789,10 @@
   if (DISABLE_isLowLatencyLiveStream) {
     const sm = Symbol();
     const f = () => {
+      const ytInitPlayerRes = typeof ytInitialPlayerResponse === "object" ? ytInitialPlayerResponse : null;
+      if (!ytInitPlayerRes) return;
       try {
-        const videoDetails = ytInitialPlayerResponse.videoDetails;
+        const videoDetails = ytInitPlayerRes.videoDetails;
         if (videoDetails && videoDetails.isLowLatencyLiveStream) {
           videoDetails.isLowLatencyLiveStream = false;
         }
@@ -1052,7 +1105,9 @@
           let k = null;
           try {
             k = node.__shady_getRootNode();
-          } catch { }
+          } catch (e) {
+            // ignored
+           }
           if (k && k.__keepInstance038__) k.__keepInstance038__ = false;
           if (k && k.nodeType >= 1 && k.isConnected === false) _removedElements.addNode(k);
         }
@@ -1307,53 +1362,155 @@
 
   }
 
-
   if (FULLY_REMOVE_ALL_EVENT_LISTENERS && !EventTarget.prototype.addEventListener828 && !EventTarget.prototype.removeAllEventListener001) {
     const handlerMap = new WeakMap();
-    EventTarget.prototype.addEventListener828 = EventTarget.prototype.addEventListener;
+
+    /*
+    * Keep stable references to the original native methods.
+    *
+    * Do not call methods through `this`, because an instance may define
+    * properties with the same names and change wrapper behavior.
+    */
+    const nativeAdd = EventTarget.prototype.addEventListener;
+    const nativeRemove = EventTarget.prototype.removeEventListener;
+
+    EventTarget.prototype.addEventListener828 = nativeAdd;
+    EventTarget.prototype.removeEventListener828 = nativeRemove;
+
+    /*
+    * Per DOM listener matching rules, only `capture` participates in
+    * listener identity from the options argument.
+    *
+    * passive / once / signal / options object identity do not.
+    */
+    const getCapture = option =>
+      typeof option === 'boolean' ? option : !!(option && option.capture);
+
+    /*
+    * Our registry stores [type, handler, capture].
+    *
+    * A Set cannot deduplicate arrays by value, so listener identity must
+    * be checked manually before inserting a new entry.
+    */
+    const findEntry = (listeners, type, handler, capture) => {
+      if (!listeners) return null;
+
+      for (const entry of listeners) {
+        if (
+          entry[0] === type &&
+          entry[1] === handler &&
+          entry[2] === capture
+        ) {
+          return entry;
+        }
+      }
+
+      return null;
+    };
+
     EventTarget.prototype.addEventListener = function (type, handler, option = void 0) {
+      const capture = getCapture(option);
+
+      /*
+      * Call the browser first.
+      *
+      * If native addEventListener throws, no registry entry should be
+      * created for a listener that was never registered.
+      */
+      const result = reflectApply(nativeAdd, this, [type, handler, option]);
+
+      // A null callback does not create an event listener.
+      if (handler == null) return result;
+
       const wr = this[wk] || (this[wk] = mWeakRef(this));
       let hds = handlerMap.get(wr);
-      if (!hds) handlerMap.set(wr, (hds = new Set()));
-      hds.add([type, handler, option]);
-      return this.addEventListener828(type, handler, option);
-    }
-    EventTarget.prototype.removeEventListener828 = EventTarget.prototype.removeEventListener;
+
+      if (!hds) {
+        hds = new Set();
+        handlerMap.set(wr, hds);
+      }
+
+      // Native addEventListener ignores duplicate type/handler/capture pairs.
+      if (!findEntry(hds, type, handler, capture)) {
+        hds.add([type, handler, capture]);
+      }
+
+      return result;
+    };
+
     EventTarget.prototype.removeEventListener = function (type, handler, option = void 0) {
-      const wr = this[wk] || (this[wk] = mWeakRef(this));
-      let hds = handlerMap.get(wr);
-      if (hds) {
-        for (const entry of hds) {
-          if (entry[0] === type && entry[1] === handler) {
-            if (entry[2] === option) {
-              hds.delete(entry);
-              // break;
-            } else if (FUZZY_EVENT_LISTENER_REMOVAL) {
-              hds.delete(entry);
-              this.removeEventListener828(type, handler, entry[2]);
-            }
-          }
-        }
+      const capture = getCapture(option);
+
+      /*
+      * Native removal only needs type + handler + capture.
+      * Passing the capture boolean is therefore sufficient.
+      */
+      const result = reflectApply(nativeRemove, this, [type, handler, capture]);
+
+      /*
+      * Update bookkeeping only after native removal completes.
+      * This keeps the registry consistent if native removal throws.
+      */
+      const wr = this[wk];
+      if (!wr) return result;
+
+      const hds = handlerMap.get(wr);
+      if (!hds) return result;
+
+      const entry = findEntry(hds, type, handler, capture);
+
+      if (entry) {
+        hds.delete(entry);
+
+        // Drop the strong reference to the handler as soon as possible.
+        entry.length = 0;
       }
-      return this.removeEventListener828(type, handler, option);
-    }
-    EventTarget.prototype.countEvent767 = function(){
-      const wr = this[wk] || (this[wk] = mWeakRef(this));
-      return handlerMap.get(wr);
-    }
-    EventTarget.prototype.removeAllEventListener001 = function () {
-      const wr = this[wk] || (this[wk] = mWeakRef(this));
-      let hds = handlerMap.get(wr);
-      if (hds) {
+
+      // Avoid retaining empty registry Sets.
+      if (hds.size === 0) {
         handlerMap.delete(wr);
-        for (const entry of hds) {
-          const [type, handler, option] = entry;
-          entry.length = 0;
-          this.removeEventListener828(type, handler, option);
-        }
-        hds.clear();
       }
-    }
+
+      return result;
+    };
+
+    EventTarget.prototype.countEvent767 = function () {
+      const wr = this[wk];
+
+      // Returns the tracked Set itself, or undefined when nothing is tracked.
+      return wr ? handlerMap.get(wr) : void 0;
+    };
+
+    EventTarget.prototype.removeAllEventListener001 = function () {
+      const wr = this[wk];
+      if (!wr) return;
+
+      const hds = handlerMap.get(wr);
+      if (!hds) return;
+
+      /*
+      * Detach the registry first.
+      *
+      * This prevents bookkeeping re-entry if another monkey patch causes
+      * listener removal to indirectly touch these wrappers again.
+      */
+      handlerMap.delete(wr);
+
+      for (const entry of hds) {
+        const [type, handler, capture] = entry;
+
+        /*
+        * The original options object is unnecessary here:
+        * removeEventListener matches only type + handler + capture.
+        */
+        reflectApply(nativeRemove, this, [type, handler, capture]);
+
+        // Release the stored handler reference after removal.
+        entry.length = 0;
+      }
+
+      hds.clear();
+    };
   }
 
   const globalSetup = (key, setup)=>{
@@ -1564,24 +1721,12 @@
 
   }
 
-  // [VN fork] Both maps are keyed by a generated id and hold a WeakRef as the value, so the node
-  // itself can be collected - but upstream never deletes an entry, and nothing else does either,
-  // so the key strings and the spent WeakRef wrappers pile up for the life of the tab. Every write
-  // is registered here and the entry is dropped once the collector takes the node.
-  const stampedEvictor = new FinalizationRegistry_((held) => {
-    const [map, key] = held;
-    map.delete(key);
-  });
-  const registerStamped = STAMPED_MAP_EVICTION ? ((map, key, target) => {
-    try {
-      stampedEvictor.register(target, [map, key]);
-    } catch (e) { }
-  }) : (() => { });
-
-  const stampedNodes = new Map();  /* !!!!!! CAUTION FOR MEMORY LEAKAGE !!!!!!! */
+  const stampedNodes = new Map();
   stampedNodes.set = stampedNodes.setOriginal || stampedNodes.set;
-  const stampedFragment = new Map();  /* !!!!!! CAUTION FOR MEMORY LEAKAGE !!!!!!! */
+  const stampedFragment = new Map();
   stampedFragment.set = stampedFragment.setOriginal || stampedFragment.set;
+  const stampedNodesFinalizer = new FinalizationRegistry_(eid => stampedNodes.delete(eid));
+  const stampedFragmentFinalizer = new FinalizationRegistry_(fid => stampedFragment.delete(fid));
 
 
   class WeakNodeC extends Node {
@@ -1648,6 +1793,16 @@
       return node.__shady_className;
     }
   }
+
+  /*
+   * Tracks the synchronous template-reuse notification pulse.
+   * 0 = normal Polymer processing
+   * 1 = deliberate reset: notifyPath(as, {})
+   * 2 = restore:          notifyPath(as, m_)
+   */
+  const TEMPLATE_REUSE_NOTIFY_RESET322 = 1;
+  const TEMPLATE_REUSE_NOTIFY_RESTORE322 = 2;
+  let templateReuseNotifyPhase322 = 0;
 
   if (FIX_TEMPLATE_BINDING) {
     const templateMap = new Map(); /* !!!!!! CAUTION FOR MEMORY LEAKAGE !!!!!!! */
@@ -1735,11 +1890,11 @@
           configurable: true
         };
         constructor._parseTemplate = function (N, R) {
-          if (!N) return _parseTemplate.call(this, N, R);
+          if (!N) return reflectApply(_parseTemplate, this, [N, R]);
           if (!N[wk]) N[wk] = mWeakRef(N);
           let r = parsedResults.get(N[wk]);
           if (r) return r;
-          r = _parseTemplate.call(this, N, R);
+          r = reflectApply(_parseTemplate, this, [N, R]);
           if (r && !parsedResults.has(N[wk])) {
             parsedResults.set(N[wk], r);
             r.iAm68 = '_templateInfo';
@@ -1770,32 +1925,6 @@
             if (typeof (componentIs || 0) === 'string') {
               if (!templateMap.has(componentIs)) {
                 templateMap.set(componentIs, N);
-                // const parser = this.constructor;
-                // console.log(3882, parser._parseTemplate)
-                /*
-                if (parser._parseTemplate && !parser._parseTemplate477 && parser._parseTemplate.length === 2) {
-                  parser._parseTemplate477 = parser._parseTemplate;
-                  const _parseTemplate477 = parser._parseTemplate477;
-                  parser._parseTemplate = function (N, R) {
-                    if (!_parseTemplateByPass && N && N[wk]) {
-                      const u = parsedTemplate.get(N[wk]);
-                      if (u) {
-                        console.log(1838, u)
-                        return u;
-                      }
-                    }
-                    return _parseTemplate477.call(this, N, R);
-                  };
-                }
-                if (parser._parseTemplate && parser._parseTemplate477) {
-                  if (N && !N[wk]) N[wk] = mWeakRef(N);
-                  if (!parsedTemplate.has(N[wk])) {
-                    _parseTemplateByPass = true;
-                    parsedTemplate.set(N[wk], parser._parseTemplate477(N));
-                    _parseTemplateByPass = false;
-                  }
-                }
-                */
               } else {
                 M = templateMap.get(componentIs);
               }
@@ -1805,7 +1934,7 @@
           // Promise.resolve(N).then((N) => {
           //   console.log(3488,N.templateInfo, N.templateInfo === r_);
           // })
-          const r = _bindTemplate.call(this, M, R);
+          const r = reflectApply(_bindTemplate, this, [M, R]);
           r_ = r;
           return r;
         }
@@ -1825,14 +1954,14 @@
             // console.log(988003)
             const T = kRef(Tw); // this
             const N = kRef(Nw); // __templateInfo
-            if (!T || !N) return;
-
-            // console.log(988004)
-            const R = kRef(Rw); // __data
             const X = kRef(Xw); // temp Data ?
             const A = kRef(Aw); // boolean ?
             if (typeof (X || 0) === 'object') gxx.delete(X);
             if (typeof (A || 0) === 'object') gxx.delete(A);
+            if (!T || !N) return;
+
+            // console.log(988004)
+            const R = kRef(Rw); // __data
 
             // console.log(988005)
             const nodeList_ = N.nodeList;
@@ -1861,7 +1990,9 @@
               const o = Nx;
               const { propertyEffects, nodeList, firstChild } = o;
               if (propertyEffects && nodeList && nodeList.length >= 0) {
-                for (const [effectKey, propertyEffectArr] of Object.entries(propertyEffects)) {
+                const keys = Reflect.ownKeys(propertyEffects);
+                for (const effectKey of keys) {
+                  const propertyEffectArr = propertyEffects[effectKey];
                   for (let i = propertyEffectArr.length - 1; i >= 0; i--) {
                     const propertyEffect = propertyEffectArr[i];
                     const info = (propertyEffect || 0).info;
@@ -1885,18 +2016,41 @@
             // console.log(1737005, A)
 
             const hostElement = T.hostElement;
-            const pChildren = (hostElement instanceof Node && hostElement.isConnected === true) ? [...hostElement.childNodes] : null;
+            const pChildren = (MEMORY_RELEASE_NF00 && hostElement instanceof Node && hostElement.isConnected === true) ? [...hostElement.childNodes] : null;
             renderPathMake(pChildren);
 
             try {
-              _runEffectsForTemplate.call(T, Nx, R, X, A);
+              reflectApply(_runEffectsForTemplate, T, [Nx, R, X, A]);
 
             } catch (err) {
               // debugger;
-              const stack = err.stack;
-              if (!exceptionTriggered.has(stack)) {
+              const stack = (err || 0).stack || `${err}`;
+
+              /*
+               * Phase 1 intentionally exposes {} so Polymer/YouTube observes
+               * an actual invalidated state. Computed getters may therefore
+               * dereference missing data during that synthetic state.
+               *
+               * Ignore TypeError from the reset pulse only. Do not add its
+               * stack to exceptionTriggered: if the same failure also occurs
+               * after restoring m_, phase 2 must still report it.
+               */
+              const isTemplateReuseResetTypeError =
+                templateReuseNotifyPhase322 === TEMPLATE_REUSE_NOTIFY_RESET322 &&
+                (err instanceof TypeError || (err || 0).name === 'TypeError');
+
+              if (!isTemplateReuseResetTypeError && !exceptionTriggered.has(stack)) {
                 exceptionTriggered.add(stack);
-                console.warn(`[yt-js-engine-tamer] _runEffectsForTemplate EXCEPTION`+"\n\n", err);
+
+                const phaseSuffix =
+                  templateReuseNotifyPhase322 === TEMPLATE_REUSE_NOTIFY_RESET322 ? ' [template-reuse reset]'
+                    : templateReuseNotifyPhase322 === TEMPLATE_REUSE_NOTIFY_RESTORE322 ? ' [template-reuse restore]'
+                      : '';
+
+                console.warn(
+                  `[yt-js-engine-tamer] _runEffectsForTemplate EXCEPTION${phaseSuffix}\n\n`,
+                  err
+                );
               }
             }
 
@@ -2013,7 +2167,7 @@
           }
           let previousDataHost = this.__dataHost;
           renderPathMake(previousDataHost)
-          let r = _registerHost.call(this);
+          let r = reflectApply(_registerHost, this, []);
           let currentDataHost = this.__dataHost;
           if (currentDataHost !== previousDataHost) { // future use only
             if (previousDataHost && previousDataHost.nodeType >= 1 && previousDataHost.isConnected === false) {
@@ -2072,21 +2226,23 @@
 
     */
 
+    // WeakNodeC created since the last check; released after the check
     const wnc = new Set();
+    const wncKeys = new Set();
 
     const __listWeakNodeC__ = debugNS.__listWeakNodeC__ = () => {
-      const result = __listWeakNodeC0__();
-      return [...result].sort();
+      __listWeakNodeC0__();
+      return [...wncKeys].sort();
     }
 
     const __listWeakNodeC0__ = () => {
-      let result = new Set();
       for (const nodeC of wnc) {
         for (const k of Object.getOwnPropertyNames(nodeC)) {
-          result.add(k)
+          wncKeys.add(k)
         }
       }
-      return result;
+      wnc.clear();
+      return wncKeys;
     }
 
     setInterval(() => {
@@ -2143,7 +2299,7 @@
             // N = template elemenet
             let M = N;
             let r_ = null;
-            const r = _stampTemplate.call(this, M, R); // return the fragment created with nodeList
+            const r = reflectApply(_stampTemplate, this, [M, R]); // return the fragment created with nodeList
             r_ = r;
             // if (r && r.host) {
             //   console.log(2883, R.host)
@@ -2167,7 +2323,7 @@
               r.__fragId57__ = fid;
               if (!r[wk]) r[wk] = mWeakRef(r);
               stampedFragment.set(fid, r[wk]);
-              registerStamped(stampedFragment, fid, r); // [VN fork]
+              stampedFragmentFinalizer.register(r, fid);
 
               if (r.nodeList) {
                 const nl = r.nodeList;
@@ -2183,7 +2339,7 @@
                     nl[i] = wn;
                     // we believe the stampedNodes shall be attached to the document DomTree
                     stampedNodes.set(eid, t[wk]);
-                    registerStamped(stampedNodes, eid, t); // [VN fork]
+                    stampedNodesFinalizer.register(t, eid);
                     t.__weakNodeCId57__ = eid;
                   } else {
                     if (t instanceof ShadowRoot) {
@@ -2209,81 +2365,75 @@
 
 
   if (FIX_FRAGEMENT_HOST && !DocumentFragment.prototype.host577) {
-    DocumentFragment.prototype.host577 = true;
-    let propsOK = false;
-    const finalizer = new FinalizationRegistry_((frag) => {
+    const proto = DocumentFragment.prototype;
+    const patchChecked = new WeakSet();
 
-      if (!frag.hostCleared55) {
-        frag.hostCleared55 = true;
-        for (const p of [...Object.getOwnPropertyNames(frag), ...Object.getOwnPropertySymbols(frag)]) {
-          const v = frag[p] || 0;
-          if (typeof v === 'object') {
-            frag[p] = null;
-            if (v.length > 0) v.length = 0;
-          }
+    Object.defineProperty(proto, 'host577', { value: true });
+
+    const finalizer = new FinalizationRegistry_(ref => {
+      const frag = kRef(ref);
+      if (!frag || frag.hostCleared55) return;
+      frag.hostCleared55 = true;
+
+      for (const p of Reflect.ownKeys(frag)) {
+        const v = frag[p];
+        if (v && typeof v === 'object') {
+          frag[p] = null;
+          if (typeof v.length === 'number') v.length = 0;
         }
       }
-
     });
-    Object.defineProperty(DocumentFragment.prototype, 'host', {
+
+    const setupProps = p => {
+      if (!p || patchChecked.has(p)) return;
+      patchChecked.add(p);
+
+      for (const k of ['ownerDocument', 'baseURI', 'isConnected']) {
+        const a = Object.getOwnPropertyDescriptor(p, k) || 0;
+        const b = Object.getOwnPropertyDescriptor(Node.prototype, k) || 0;
+
+        if (a.get && b.get && a.configurable) {
+          Object.defineProperty(p, k, {
+            configurable: true,
+            enumerable: a.enumerable,
+            get() {
+              return reflectApply(this.host ? a.get : b.get, this, []);
+            }
+          });
+        }
+      }
+    };
+
+    Object.defineProperty(proto, 'host', {
       get() {
-        const r = kRef(this.host677);
-        if (!propsOK && this.nodeType === 11 && r) setupProps(Reflect.getPrototypeOf(this));
-        return r;
+        const host = kRef(this.host677);
+        if (host) setupProps(Reflect.getPrototypeOf(this));
+        return host;
       },
-      set(nv) {
-        nv = kRef(nv);
-        if (typeof (nv || 0) === 'object' && nv.nodeType === 1) {
-          if (!nv[wk]) nv[wk] = mWeakRef(nv);
-          this.host677 = nv[wk];
-          finalizer.register(nv, this);
+      set(host) {
+        host = kRef(host);
+        finalizer.unregister(this);
+
+        if ((host || 0).nodeType === 1) {
+          this.host677 = host[wk] = (host[wk] || mWeakRef(host));
+          finalizer.register(host, mWeakRef(this), this);
         } else {
-          this.host677 = nv;
+          this.host677 = host;
         }
         return true;
       },
       enumerable: true,
       configurable: true
     });
-
-
-    const setupProps = (fragProto) => {
-
-      propsOK = true;
-
-      ["ownerDocument", "baseURI", "isConnected"].forEach(function (b) {
-
-        const pd = Object.getOwnPropertyDescriptor(fragProto, b);
-        const pdn = Object.getOwnPropertyDescriptor(Node.prototype, b);
-        const get1 = pd && pd.get;
-        const get2 = pdn && pdn.get;
-        if (get1 && get2) {
-          delete fragProto[b];
-          Object.defineProperty(fragProto, b, {
-            get: function () {
-              return this.host ? get1.call(this) : get2.call(this);
-            },
-            configurable: !0
-          });
-
-        }
-
-      });
-    }
-
   }
 
 
   if (XFlag) {
 
-    const cMap = new Set();
-    cMap.add = cMap.addOriginal || cMap.add;
-    const yMap = new Set();
-    yMap.add = yMap.addOriginal || yMap.add;
-
-
-    const ydMap = new Set();
-    ydMap.add = ydMap.addOriginal || ydMap.add;
+    // the classes for dom-if & dom-repeat are created per element and refer to that element
+    const cMap = new WeakSet();
+    const yMap = new WeakSet();
+    const ydMap = new WeakSet();
 
     window.yMap = yMap;
     window.cMap = cMap;
@@ -2319,6 +2469,154 @@
 
     const sProtos = {};
 
+    let unloadCallbackHost = null;
+    const weakUnloadCallbacks = new WeakSet();
+
+    const lazyListScrollKeys = new WeakMap();
+
+    const fixLazyListScroll = (cProto) => {
+      // YouTube: deepLazyListObserver_() { ... this.renderElementsOutsideVisibleArea_ = new Mv(2, "eocs"), D5d(window, "scroll", () => this.renderDeferredElements()) }
+      // cancelPendingTasks_() sets renderElementsOutsideVisibleArea_ to null, then the "once" listener has nothing to do. But it is not removed.
+      const { deepLazyListObserver_, cancelPendingTasks_ } = cProto;
+      cProto.deepLazyListObserver_ = function () {
+        const counter = window.ytEventsEventsCounter;
+        const before = (counter || 0).count;
+        const pending = this.renderElementsOutsideVisibleArea_;
+        const r = reflectApply(deepLazyListObserver_, this, arguments);
+        if (before >= 0 && !pending && this.renderElementsOutsideVisibleArea_) {
+          const listeners = window.ytEventsEventsListeners || 0;
+          for (let i = before + 1; i <= counter.count; i++) {
+            const entry = listeners[i];
+            if (entry && entry[0] === window && entry[1] === 'scroll') {
+              lazyListScrollKeys.set(this, i);
+              break;
+            }
+          }
+        }
+        return r;
+      };
+      cProto.cancelPendingTasks_ = function () {
+        const r = reflectApply(cancelPendingTasks_, this, arguments);
+        const key = lazyListScrollKeys.get(this);
+        if (key && !this.renderElementsOutsideVisibleArea_) {
+          lazyListScrollKeys.delete(this);
+          const listeners = window.ytEventsEventsListeners || 0;
+          const entry = listeners[key];
+          if (entry) {
+            // [target, type, handler, wrapped handler, options]
+            window.removeEventListener('scroll', entry[3], !!(entry[4] || 0).capture);
+            delete listeners[key];
+          }
+        }
+        return r;
+      };
+    };
+
+    const fixUnloadPlugins = (plugins) => {
+      // YouTube: ready() { Q8Y(() => { this.isAttached && ... }) }; Q8Y -> plugins.push({ document_disposed: { callback } })
+      // It is never uninstalled. Let the component own its callback.
+      Object.defineProperty(plugins, 'push', {
+        value: function (plugin) {
+          const host = unloadCallbackHost;
+          const disposed = (plugin || 0).document_disposed || 0;
+          const callback = disposed.callback;
+          if (host && typeof callback === 'function' && !weakUnloadCallbacks.has(callback)) {
+            const wr = mWeakRef(host);
+            const callbacks = new WeakMap([[host, callback]]);
+            disposed.callback = function () {
+              const host = kRef(wr);
+              if (host) return reflectApply(callbacks.get(host), this, arguments);
+            };
+            weakUnloadCallbacks.add(disposed.callback);
+          }
+          return reflectApply(Array.prototype.push, this, arguments);
+        },
+        writable: true, enumerable: false, configurable: true
+      });
+    };
+
+    const fixUnloadCallback = (cProto) => {
+      const ready = cProto.ready;
+      cProto.ready = function () {
+        const previousHost = unloadCallbackHost;
+        unloadCallbackHost = this;
+        const push = Array.prototype.push;
+        const findPlugins = !fixUnloadCallback.done;
+        if (findPlugins) {
+          Array.prototype.push = function (plugin) {
+            if (((plugin || 0).document_disposed || 0).callback && !Object.hasOwn(this, 'push')) {
+              fixUnloadCallback.done = true;
+              fixUnloadPlugins(this);
+              return this.push(plugin);
+            }
+            return reflectApply(push, this, arguments);
+          };
+        }
+        try {
+          return reflectApply(ready, this, arguments);
+        } finally {
+          if (findPlugins) Array.prototype.push = push;
+          unloadCallbackHost = previousHost;
+        }
+      };
+    };
+
+    class WeakHandlers {
+      // same usage as Map<Element, Map>, without keeping the elements
+      constructor(entries) {
+        this.map = new WeakMap();
+        this.refs = new Set();
+        this.registry = new FinalizationRegistry((ref) => this.refs.delete(ref));
+        for (const [element, value] of entries) this.set(element, value);
+      }
+      get(element) {
+        return (this.map.get(element) || 0).value;
+      }
+      has(element) {
+        return this.map.has(element);
+      }
+      set(element, value) {
+        const entry = this.map.get(element);
+        if (entry) {
+          entry.value = value;
+        } else {
+          const ref = new WeakRef(element);
+          this.map.set(element, { ref, value });
+          this.refs.add(ref);
+          this.registry.register(element, ref, ref);
+        }
+        return this;
+      }
+      delete(element) {
+        const entry = this.map.get(element);
+        if (!entry) return false;
+        this.refs.delete(entry.ref);
+        this.registry.unregister(entry.ref);
+        return this.map.delete(element);
+      }
+      clear() {
+        for (const [element] of this) this.delete(element);
+      }
+      *[Symbol.iterator]() {
+        for (const ref of this.refs) {
+          const element = ref.deref();
+          if (element) yield [element, this.map.get(element).value];
+        }
+      }
+    }
+
+    const fixVisibilityHandlers = (cProto) => {
+      const configureVisibilityObserver = cProto.configureVisibilityObserver_;
+      if (configureVisibilityObserver.weakHandlers) return;
+      const f = cProto.configureVisibilityObserver_ = function () {
+        const observer = this.visibilityObserver;
+        const handlers = (observer || 0).handlers;
+        if (handlers instanceof Map && typeof observer.handleObserveEvent === 'function') observer.handlers = new WeakHandlers(handlers);
+        return reflectApply(configureVisibilityObserver, this, arguments);
+      };
+      f.weakHandlers = true;
+    };
+
     const setupCProto = function (cProto) {
 
       if(cProto === Object.prototype) return;
@@ -2326,6 +2624,39 @@
       if (!kMap.get(cProto)) kMap.set(cProto, `protoKey0_${Math.floor(Math.random() * 314159265359 + 314159265359).toString(36)}_${Date.now()}`);
       cProto[kMap.get(cProto)] = true;
       // debugger;
+
+      if (FIX_LAST_HOST_ELEMENT_LEAKAGE) {
+        // YouTube: (h) => { h && (e.prototype.hostElement = h); var H = new e; H.root = H; H.hostElement = h; return H }
+        // The value on the prototype is only for the constructor.
+        const pd = Object.getOwnPropertyDescriptor(cProto, 'hostElement');
+        if (pd && pd.value instanceof Node && pd.configurable && cProto.constructor.prototype === cProto) {
+          let wr = mWeakRef(pd.value);
+          Object.defineProperty(cProto, 'hostElement', {
+            get() {
+              return kRef(wr);
+            },
+            set(nv) {
+              if (this === cProto) {
+                wr = nv ? mWeakRef(nv) : null;
+              } else {
+                Object.defineProperty(this, 'hostElement', { value: nv, writable: true, enumerable: true, configurable: true });
+              }
+              return true;
+            },
+            enumerable: true,
+            configurable: true
+          });
+        }
+      }
+
+      if (FIX_UNLOAD_CALLBACK_LEAKAGE) {
+        const is = (Object.getOwnPropertyDescriptor(cProto, 'is') || 0).value; // the getter of some prototypes throws error
+        if (typeof is === 'string' && is.includes('-ad-') && typeof cProto.ready === 'function') fixUnloadCallback(cProto);
+      }
+
+      if (FIX_LAZY_LIST_SCROLL_LEAKAGE && typeof cProto.deepLazyListObserver_ === 'function' && typeof cProto.cancelPendingTasks_ === 'function') fixLazyListScroll(cProto);
+
+      if (FIX_VISIBILITY_HANDLERS_LEAKAGE && typeof cProto.configureVisibilityObserver_ === 'function') fixVisibilityHandlers(cProto);
 
       if (FIX_SHADY_METHODS && cProto.appendChild && cProto.cloneNode && cProto.contains && cProto.getRootNode && cProto.insertBefore && cProto.querySelector && cProto.querySelectorAll && cProto.removeAttribute && cProto.removeChild && cProto.replaceChild && cProto.setAttribute && cProto.is === undefined && !(cProto instanceof Node)) {
         if (!cProto.krmv757) {
@@ -2371,7 +2702,7 @@
               let wobj = obj[wk] || (obj[wk] = mWeakRef(obj));
               return () => {
                 const obj = kRef(wobj);
-                let u = Reflect.apply(this, obj, args);
+                let u = reflectApply(this, obj, args);
                 args.length = 0;
                 wobj = null;
                 return u;
@@ -2457,7 +2788,7 @@
         // const cnt = insp(o);
         // if (cnt === o) return;
         // if (!('ready' in cnt)) return;
-        return f.apply(o, arguments);
+        return reflectApply(f, o, arguments);
       };
       g.key38 = key;
       g.originalFunc38 = f;
@@ -2509,20 +2840,21 @@
 
       tpProto.__updateInstances994 = tpProto.__updateInstances;
       if (typeof tpProto.__updateInstances994 === 'function' && tpProto.__updateInstances994.length === 3) {
-        let bypass= false;
+        let bypass = false;
         tpProto.__updateInstances = function (a, b, c) {
 
           // const a_ = [...a];
-          if(!bypass && a === this.items && (a||0).length >=1 ){
+          if (!bypass && a === this.items && (a || 0).length >= 1) {
 
             bypass = true;
-            // console.log(18470002, a, b,c)
-            let e;
-            for (e = 0; e < b; e++) {
+            try {
+              // console.log(18470002, a, b,c)
+              let e;
+              for (e = 0; e < b; e++) {
                 let g = this.__instances[e]
                   , k = c[e]
                   , m = a[k];
-                if(g && typeof (m||0) === 'object'){
+                if (g && typeof (m || 0) === 'object') {
                   // const q = g._shouldPropertyChange;
                   // g._shouldPropertyChange = ()=>true;
                   // g[this.as] = {};
@@ -2531,12 +2863,32 @@
 
                   // use public interface notifyPath instead of internal interface _setPendingProperty
                   const m_ = a[k] = Object.assign({}, a[k]);
+
+                  /*
+                   * Keep the required hard-reset -> real-item sequence.
+                   *
+                   * The phase marker exists only so _runEffectsForTemplate can
+                   * distinguish an expected TypeError caused by the deliberate
+                   * {} state from a failure after the real item is restored.
+                   */
+                  const previousNotifyPhase = templateReuseNotifyPhase322;
+
                   try {
-                    g.notifyPath(this.as, {}); 
-                  } catch (e) { }
-                  try {
-                    g.notifyPath(this.as, m_);
-                  } catch (e) { }
+                    templateReuseNotifyPhase322 = TEMPLATE_REUSE_NOTIFY_RESET322;
+
+                    try {
+                      g.notifyPath(this.as, {});
+                    } catch (e) { }
+
+                    templateReuseNotifyPhase322 = TEMPLATE_REUSE_NOTIFY_RESTORE322;
+
+                    try {
+                      g.notifyPath(this.as, m_);
+                    } catch (e) { }
+
+                  } finally {
+                    templateReuseNotifyPhase322 = previousNotifyPhase;
+                  }
 
                   // g._setPendingProperty(this.as, {});
                   // g._setPendingProperty(this.as, m);
@@ -2544,9 +2896,16 @@
                   // g._setPendingProperty(this.itemsIndexAs, k);
                   // delete g._shouldPropertyChange;
                   // if(g._shouldPropertyChange !== q) g._shouldPropertyChange = q;
-                } 
+                }
+              }
+
+            } finally {
+              /*
+               * Never leave this template-reuse patch permanently bypassed if
+               * cloning or notification unexpectedly throws.
+               */
+              bypass = false;
             }
-            bypass = false;
 
           }
           const r = this.__updateInstances994(a,b,c);
@@ -2696,7 +3055,7 @@
       Object.defineProperty(Object.prototype, '__ensureTemplatized', {
         set(nv) {
           if (nv === true) return false;
-          tpProto = this;
+          const tpProto = this;
           if ('connectedCallback' in tpProto && tpProto !== Node.prototype && !tpProto.__domDX37__) {
             tpProto.__domDX37__ = true;
             ytTemplateDomEntry(tpProto);
@@ -2740,7 +3099,7 @@
         const disconnectedCallback277 = yProto.disconnectedCallback;
         yProto.disconnectedCallback277 = true;
         yProto.disconnectedCallback = function () {
-          disconnectedCallback277.call(this);
+          reflectApply(disconnectedCallback277, this, []);
           if (this.nodeName === 'DOM-IF' && this.__instance && typeof this.__teardownInstance === 'function') {
             const shadyParent = (this.__shady_parentNode || 0);
             const actualParent = (this.parentNode || 0);
@@ -2910,11 +3269,11 @@
 
         if (mv && (mv instanceof Node) && !p.__setupRendered399__) {
           p.__setupRendered399__ = true;
-          setupRendering.call(p);
+          reflectApply(setupRendering, p, []);
         }
         if (mv && mv.is && !mv.__setupRendered399__) {
           mv.__setupRendered399__ = true;
-          setupRendering.call(mv);
+          reflectApply(setupRendering, mv, []);
         }
 
         this[sb1] = nv;
@@ -3004,7 +3363,7 @@
     });
 
     const fixRuns = (runs) => {
-      if (runs.length === 1 && runs[0]?.text?.includes('\n')) {
+      if (runs.length === 1 && ((runs[0] || 0).text || 0).includes('\n')) {
         // https://www.youtube.com/watch?v=dmHJJ5k_G-A
         const text = runs[0].text;
         const nlc = text.includes('\r\n') ? '\r\n' : text.includes('\n\r') ? '\n\r' : text.includes('\r') ? '\r' : '\n';
@@ -3041,11 +3400,10 @@
       //let mapRej = new WeakSet();
 
       const n1 = initialSegments.length;
-      if (!n1) return fRes;
       let n2 = 0;
 
-
       const fRes = new Array(n1);
+      if (!n1) return fRes;
       // -----------------------------------------------------------------------------------------
 
       const s8 = Symbol();
@@ -3316,7 +3674,6 @@
     }
 
     const dfn = Symbol();
-    const Object_ = Object;
     Object_[dfn] = Object_.defineProperties;
     let activation = true;
     Object_.defineProperties = function (obj, pds) {
@@ -3327,7 +3684,7 @@
         segments.get = function () {
           console.log('[yt-js-engine-tamer]', "traditional transcript segments fix applied");
           fixSegments(this);
-          return get_.call(this);
+          return reflectApply(get_, this, []);
         };
       }
       return Object_[dfn](obj, pds);
@@ -3377,7 +3734,7 @@
 
   const firstObjectKey = (obj) => {
     for (const key in obj) {
-      if (obj.hasOwnProperty(key) && typeof obj[key] === 'object') return key;
+      if (objectHasOwn(obj, key) && typeof obj[key] === 'object') return key;
     }
     return null;
   };
@@ -3470,7 +3827,7 @@
       },
       apply(target, thisArg, argumentsList) {
         thisArg = thisConversionFn(thisArg);
-        if (thisArg) return Reflect.apply(target, thisArg, argumentsList);
+        if (thisArg) return reflectApply(target, thisArg, argumentsList);
       }
     }
 
@@ -3509,11 +3866,17 @@
     }
 
     if (!window.getComputedStyle533 && typeof window.getComputedStyle === 'function') {
-      window.getComputedStyle533 = window.getComputedStyle;
+      const getComputedStyle533 = window.getComputedStyle533 = window.getComputedStyle;
       window.getComputedStyle = function (a, ...args) {
         a = thisConversionFn(a);
         if (a) {
-          return getComputedStyle533(a, ...args);
+          if (typeof this.getComputedStyle533 === "function") {
+            return this.getComputedStyle533(a, ...args);
+          } else if (typeof window.getComputedStyle533 === "function") {
+            return window.getComputedStyle533(a, ...args);
+          } else {
+            return getComputedStyle533(a, ...args);
+          }
         }
         return null;
       }
@@ -3639,9 +4002,12 @@
 
     let fcjLastLen = null;
     let fcjTimerId = 0;
+    let fcjJobId = 0;
     let fcjRequestFinish = false;
     let fcjCheckLater = 0;
     let fcjFn;
+
+    let cancelFixedJob = null; // the jobs in fixAddJob are also run by the timers here, so they have to be cancelled as well
 
     const fetchCommentJobDone = () => {
       fcjRequestFinish = false;
@@ -3651,6 +4017,8 @@
       console.log('[yt-js-engine-tamer] fetchCommentJob done');
     }
 
+    // [Intended design] The job is polled here and can run before its 1000ms, more than once, until the comments appear.
+    // A cancellation from YouTube also stops the polling. See cancelFixedJob.
     const fetchCommentJobTimerFn = () => {
       if (!fcjTimerId) return;
       if (fcjRequestFinish) fcjLastLen = -1;
@@ -3662,14 +4030,17 @@
       let sFinal = false;
       if (len1 !== len0) {
         fcjCheckLater = 0;
+        const jobId = fcjJobId;
+        fcjJobId = 0; // YouTube cancels the job inside the job itself
         fcjFn();
+        fcjJobId = jobId;
         const len2 = fcjLastLen = document.querySelectorAll(selector).length;
         if (len2 !== len1) {
           sFinal = true;
         }
       }
       if (!sFinal) {
-        ++fcjCheckLater;
+        if (fcjCheckLater < 99) ++fcjCheckLater;
         if (fcjCheckLater > 10 || document.querySelector('ytd-comments:not([hidden]) [id]')) {
           sFinal = true;
         }
@@ -3686,6 +4057,7 @@
         fetchCommentJobDone();
       }
       fcjFn = a;
+      fcjJobId = cid;
       fcjLastLen = -1;
       console.log('[yt-js-engine-tamer] fetchCommentJob start');
       fcjTimerId = setInterval_(fetchCommentJobTimerFn, 78.0975);
@@ -3748,7 +4120,16 @@
 
 
       let qa = null;
+      let qaId = 0;
       let qasf = '';
+
+      cancelFixedJob = (id) => {
+        if (id === qaId) {
+          qa = null;
+          qaId = 0;
+        }
+        if (id === fcjJobId && fcjTimerId > 0) fetchCommentJobDone();
+      };
 
 
       document.addEventListener("fullscreenchange", (evt) => {
@@ -3807,12 +4188,12 @@
             qasf = sf;
             qa = a;
             // console.log(12883, a)
-            return nv(() => {
+            return (qaId = nv(() => {
               if (qa === a) {
                 qa = null;
                 a();
               }
-            }, b, c);
+            }, b, c));
           }
         }
 
@@ -3870,9 +4251,17 @@
       return function (a) {
         if (a < 0) return nv(a);
         // cancelStore[a] = true; // tbc
+        if (a && cancelFixedJob) cancelFixedJob(a);
         nv(a);
       }
     }
+
+    const schedulerInstance =
+      typeof yt !== 'undefined'
+        ? ((yt || 0).scheduler || 0).instance
+        : null;
+
+    const { addJob, cancelJob } = schedulerInstance || {};
 
     const sk44 = Symbol();
     Object.defineProperty(Object.prototype, 'addJob', {
@@ -3910,17 +4299,15 @@
       configurable: true
     });
 
-
-
-    if (typeof yt !== 'undefined' && this === ((yt || 0).scheduler || 0).instance) {
-      const { addJob, cancelJob } = yt.scheduler.instance;
-      if (addJob) {
-        yt.scheduler.instance.addJob = null;
-        yt.scheduler.instance.addJob = addJob;
+    if (schedulerInstance) {
+      if (typeof addJob === 'function') {
+        schedulerInstance.addJob = null;
+        schedulerInstance.addJob = addJob;
       }
-      if (cancelJob) {
-        yt.scheduler.instance.cancelJob = null;
-        yt.scheduler.instance.cancelJob = cancelJob;
+
+      if (typeof cancelJob === 'function') {
+        schedulerInstance.cancelJob = null;
+        schedulerInstance.cancelJob = cancelJob;
       }
     }
 
@@ -3928,8 +4315,8 @@
   }
 
   const isWatchPageURL = (url) => {
-    url = url || location;
-    return location.pathname === '/watch' || location.pathname.startsWith('/live/')
+    const pathname = url.pathname || location.pathname;
+    return pathname === '/watch' || pathname.startsWith('/live/')
   };
 
   const isCustomElementsProvided = typeof customElements !== "undefined" && typeof (customElements || 0).whenDefined === "function";
@@ -3994,7 +4381,7 @@
       // see https://bugzilla.mozilla.org/show_bug.cgi?id=1756970
       // see https://bugzilla.mozilla.org/show_bug.cgi?id=1842437
 
-      const v = typeof (this || 0).now23 === 'function' ? this.now23() + s : f.call(performance) + s; // v > 0.14
+      let v = typeof (this || 0).now23 === 'function' ? this.now23() + s : reflectApply(f, performance, []) + s; // v > 0.14
       if (u + 0.0015 < (u = v)) k = 0; // note: hRes should be accurate to 5 µs in isolated contexts
       else if (k < 0.001428) k += 1e-6 / 7; // M = 10000 * m; m * 9996 = 0.001428
       else { // more than 9998 consecutive calls
@@ -4011,6 +4398,7 @@
          *  */
         k = 0;
         s += 1 / 7;
+        u = v += 1 / 7; // same shift as the next call; otherwise it is smaller than the previous one
       }
       return v + k; // 0 < v - M < v - M + k < v
     }
@@ -4019,90 +4407,105 @@
     if (`${performance.now()}` === `${performance.now()}`) {
       const msg1 = 'performance.now is modified but performance.now() is not strictly increasing.';
       const msg2 = 'performance.now cannot be modified and performance.now() is not strictly increasing.';
-      loggerMsg = performance.now !== performance.now16 ? msg1 : msg2; // might not able to set in Firefox
+      loggerMsg = performance.now === performance.now16 ? msg1 : msg2; // might not able to set in Firefox
     }
     loggerMsg && console.warn(loggerMsg);
   })();
 
   // let __forceRemoveMode__ = false;
   FIX_removeChild && (() => {
+    const childNodeIndexOf = Array.prototype.indexOf;
     if (typeof Node.prototype.removeChild === 'function' && typeof Node.prototype.removeChild062 !== 'function') {
       let internalByPass = false;
       const fragD = document.createDocumentFragment();
       fragD.appendChild4201 = fragD.appendChild;
       fragD.removeChild4201 = fragD.removeChild;
-      // [VN fork] childNodes is a plain array only once ShadyDOM has patched it;
-      // calling indexOf on a real NodeList used to throw a TypeError out of removeChild.
-      const shadyIndexOf = (parent, node) => {
-        const childNodes = parent.childNodes;
-        if (!childNodes || typeof childNodes.indexOf !== 'function' || !(childNodes.length >= 1)) return -1;
-        return childNodes.indexOf(node);
-      };
-      // [VN fork] the latch is released in a `finally`; upstream skipped it on a throw,
-      // which left internalByPass stuck true and every later failed removeChild a silent no-op.
-      const detachViaFragment = (parent, node, idx) => {
-        internalByPass = true;
-        try {
-          node.parentNode !== fragD && fragD.appendChild4201(node);
-          parent.childNodes[idx] === node && typeof parent.childNodes.splice === 'function' && parent.childNodes.splice(idx, 1);
-          fragD.removeChild4201(node);
-        } finally {
-          internalByPass = false;
-        }
-        return node;
-      };
       Node.prototype.removeChild062 = Node.prototype.removeChild;
+      let targetErrorMessage = "**UNDEFINED**";
+      try {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+        if (node) node.removeChild(node);
+      } catch (e) { targetErrorMessage = (e || 0).message || targetErrorMessage; }
+      // [Intended design] Tolerant removeChild. If the child is not under this parent, it is returned without throwing NotFoundError,
+      // because an exception here would break the rest of YouTube's rendering or cleanup. Other errors are still thrown.
+      // The warning "Node is not removed from parent" is for information only. e.g. destroy() in YouTube's annotations_module.js
       Node.prototype.removeChild = function (child) {
+        let err;
         try {
           return this.removeChild062(child);
-        } catch (e) { }
-        if (internalByPass) return child;
-        if (this instanceof Node && child instanceof Node && this.nodeType === 11 && child.parentNode !== this && this.contains(child)) { // eg. child = DOM-IF
-          let idx = shadyIndexOf(this, child);
-          if (idx >= 0) {
-            return detachViaFragment(this, child, idx);
-          }
+        } catch (e) {
+          err = e;
         }
-        // if (this instanceof Node && child instanceof Node && child.parentNode && child.parentNode.nodeType === 11 && child.parentNode !== this && !this.contains(child)) {
-        //   // force removal
-        //   internalByPass = true;
-        //   child.parentNode !== fragD && fragD.appendChild4201(child);
-        //   fragD.removeChild4201(child);
-        //   internalByPass = false;
-        //   return child;
-        // }
-        if (this && child) {
-          if (this.childNodes && this.childNodes.splice) { // tbc
-            let idx = shadyIndexOf(this, child);
+        const errMessage = (err || 0).message;
+        if (errMessage === targetErrorMessage) {
+          if (internalByPass) return child;
+          if (this instanceof Node && child instanceof Node && this.nodeType === 11 && child.parentNode !== this && this.contains(child)) { // eg. child = DOM-IF
+            let idx = (this.childNodes || 0).length >= 1 ? reflectApply(childNodeIndexOf, this.childNodes, [child]) : -1;
             if (idx >= 0) {
-              return detachViaFragment(this, child, idx);
-            }
-          }
-
-          if (child.parentNode !== this && child.parentNode && child.parentNode === child.__shady_parentNode && child.parentNode.nodeType === 11) {
-            if (child.isConnected === false && (this.compareDocumentPosition(child) & (1 | 8 | 16)) === 1) {
-              // just ignore   (!e.root && a.localName !== "slot" || f === a.__shady_native_parentNode) && f.__shady_native_removeChild(a));
+              internalByPass = true;
+              try {
+                child.parentNode !== fragD && fragD.appendChild4201(child);
+                this.childNodes[idx] === child && typeof this.childNodes.splice === 'function' && this.childNodes.splice(idx, 1);
+                fragD.removeChild4201(child);
+              } catch (e) {
+                console.warn(e);
+              }
+              internalByPass = false;
               return child;
             }
           }
+          // if (this instanceof Node && child instanceof Node && child.parentNode && child.parentNode.nodeType === 11 && child.parentNode !== this && !this.contains(child)) {
+          //   // force removal
+          //   internalByPass = true;
+          //   child.parentNode !== fragD && fragD.appendChild4201(child);
+          //   fragD.removeChild4201(child);
+          //   internalByPass = false;
+          //   return child;
+          // }
+          if (this && child) {
+            if (this.childNodes && this.childNodes.splice) { // tbc
+              let idx = (this.childNodes || 0).length >= 1 ? reflectApply(childNodeIndexOf, this.childNodes, [child]) : -1;
+              if (idx >= 0) {
+                internalByPass = true;
+                try {
+                  child.parentNode !== fragD && fragD.appendChild4201(child);
+                  this.childNodes[idx] === child && typeof this.childNodes.splice === 'function' && this.childNodes.splice(idx, 1);
+                  fragD.removeChild4201(child);
+                } catch (e) {
+                  console.warn(e);
+                }
+                internalByPass = false;
+                return child;
+              }
+            }
 
-          if (child && child.is === 'tp-yt-paper-tooltip' && !child.parentNode && !child.__shady_parentNode) {
-            // skip
-            return child;
+            if (child.parentNode !== this && child.parentNode && child.parentNode === child.__shady_parentNode && child.parentNode.nodeType === 11) {
+              if (child.isConnected === false && (this.compareDocumentPosition(child) & (1 | 8 | 16)) === 1) {
+                // just ignore   (!e.root && a.localName !== "slot" || f === a.__shady_native_parentNode) && f.__shady_native_removeChild(a));
+                return child;
+              }
+            }
+
+            if (child && child.is === 'tp-yt-paper-tooltip' && !child.parentNode && !child.__shady_parentNode) {
+              // skip
+              return child;
+            }
+
+            console.warn('[yt-js-engine-tamer] Node is not removed from parent', {
+              parent: this, child: child,
+              isParent: child.parentNode === this,
+              isParentParent: (child.parentNode || 0).parentNode === this,
+              parentNode: child.parentNode,
+              shadyParent: child.__shady_parentNode,
+              isShadyParent: child.__shady_parentNode === this,
+              isAncestor: this instanceof Node && child instanceof Node && this.contains(child)
+            });
+
           }
-
-          console.warn('[yt-js-engine-tamer] Node is not removed from parent', {
-            parent: this, child: child,
-            isParent: child.parentNode === this,
-            isParentParent: (child.parentNode || 0).parentNode === this,
-            parentNode: child.parentNode,
-            shadyParent: child.__shady_parentNode,
-            isShadyParent: child.__shady_parentNode === this,
-            isAncestor: this instanceof Node && child instanceof Node && this.contains(child)
-          });
-
+          return child;
+        } else {
+          throw err;
         }
-        return child;
       }
     }
   })();
@@ -4244,7 +4647,7 @@
           return;
         }
       }
-      if (this.id == 'movie_player') {
+      if (this.id === 'movie_player') {
         if (mouseEventSet.has(a) && c === undefined && typeof b === "function") {
           const w6 = `__$$${a}$$1926__`;
           if (b[w6]) {
@@ -4302,16 +4705,11 @@
     // Polymer.enqueueDebouncer
 
     const s81 = Symbol();
-    const s83 = Symbol();
     const s84 = Symbol();
-    const s85 = Symbol();
-    const s85b = Symbol();
-    const s85c = Symbol();
 
     let renderDebounceTs = null;
 
     let renderDebouncePromise = null;
-    let qp;
 
     const shadyFlushMO = new MutationObserver(() => {
 
@@ -4370,8 +4768,9 @@
 
     let setupDomIfDone = false;
     const setupDomIf = (DomIf)=>{
+      let setupDomIfDone_ = setupDomIfDone;
       setupDomIfDone = true;
-      if(setupDomIfDone) return;
+      if(setupDomIfDone_) return;
 
       const fProto = DomIf.prototype;
 
@@ -4602,12 +5001,12 @@
                       if (!this[wk]) this[wk] = mWeakRef(this);
                       let a = this[wk];
                       let c = new MutationObserver(function () {
-                        if (!this.__templateCollection011__[0]) throw Error("dom-if requires a <template> child"); // to be reviewed
-                        if (c && a) {
+                        const domIf = kRef(a);
+                        if (domIf) {
+                          if (!(domIf.__templateCollection011__ || domIf.getElementsByTagName('template'))[0]) throw Error("dom-if requires a <template> child"); // to be reviewed
                           c.disconnect();
-                          a = kRef(a);
-                          a && a.__render();
-                          a && (a.__templateCollection011__ = null);
+                          domIf.__render();
+                          domIf.__templateCollection011__ = null;
                         }
                         c = null;
                         a = null;
@@ -4675,53 +5074,6 @@
         return true;
       }
     });
-
-
-    Object.defineProperty(Object.prototype, '__renderDebouncer', {
-      get() {
-        return this[s85];
-      },
-      set(nv) {
-        if (nv === null && this[s85] === undefined) {
-          // DOM-IF / DOM-REPEAT initialization
-
-
-          const cProto = this.__proto__;
-          if (qp) {
-            qp.obtain();
-            qp = null;
-            shadyFlushMO.observe(document.documentElement, { attributes: ['nw3a24np'] });
-          }
-
-        }
-        this[s85] = nv;
-        return true;
-      }
-    });
-
-    // PS-DOM-REPEAT
-
-    Object.defineProperty(Object.prototype, 'JSC$10034_renderDebouncer', {
-      get() {
-        return this[s85b];
-      },
-      set(nv) {
-
-        this[s85b] = nv;
-        return true;
-      }
-    })
-
-    Object.defineProperty(Object.prototype, 'JSC$10027_renderDebouncer', {
-      get() {
-        return this[s85c];
-      },
-      set(nv) {
-
-        this[s85c] = nv;
-        return true;
-      }
-    })
 
 
   })();
@@ -4793,7 +5145,7 @@
         const get = isConnectedPd.get;
         isConnectedPd.get = function () {
           const pseudoVal = this.__pseudo__isConnected__;
-          return typeof pseudoVal === 'boolean' ? pseudoVal : get.call(this);
+          return typeof pseudoVal === 'boolean' ? pseudoVal : reflectApply(get, this, []);
         }
         Object.defineProperty(sdwProto, 'isConnected', { ...isConnectedPd });
       }
@@ -4854,13 +5206,13 @@
     if (sdp && sdp.configurable && sdp.value && sdp.enumerable && sdp.writable && !sdp.get && !sdp.set) {
     } else if (!sdp) {
     } else {
-      console.log(3719, '[yt-js-engine-tamer] FIX::ShadyDOM is not applied [ PropertyDescriptor issue ]', sdp);
+      console.error('[yt-js-engine-tamer] FIX::ShadyDOM is not applied [ PropertyDescriptor issue ]', sdp);
       return;
     }
 
     const shadyDOMNodeWRM = new WeakMap();
 
-    console.log(3719, '[yt-js-engine-tamer] FIX::ShadyDOM << 01 >>', b);
+    console.log('[yt-js-engine-tamer] FIX::ShadyDOM << 01 >>', b);
 
     const weakWrapperNodeHandlerFn = () => ({
       get() {
@@ -4967,10 +5319,10 @@
       previousWrapStore = p;
 
       if (typeof ShadyDOM.wrap === 'function' && ShadyDOM.wrap.length === 1) {
-        ShadyDOM.wrap = function (a) { 0 && console.log(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - wrap'); return standardWrap(a) }
+        ShadyDOM.wrap = function (a) { 0 && console.warn(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - wrap'); return standardWrap(a) }
       }
       if (typeof ShadyDOM.wrapIfNeeded === 'function' && ShadyDOM.wrapIfNeeded.length === 1) {
-        ShadyDOM.wrapIfNeeded = function (a) { console.log(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - wrapIfNeeded'); return standardWrap(a) }
+        ShadyDOM.wrapIfNeeded = function (a) { console.warn(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - wrapIfNeeded'); return standardWrap(a) }
       }
 
     }
@@ -4992,18 +5344,18 @@
         setupPlainShadyDOM(ShadyDOMSettings);
         setupPlainShadyDOM(ShadyDOM);
 
-        ShadyDOM.isShadyRoot = function () { console.log(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - isShadyRoot'); return false; }
+        ShadyDOM.isShadyRoot = function () { console.warn(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - isShadyRoot'); return false; }
 
         setupWrapFunc(ShadyDOM);
-        ShadyDOM.patchElementProto = function () { console.log(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - patchElementProto') }
-        ShadyDOM.patch = function () { console.log(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - patch') }
+        ShadyDOM.patchElementProto = function () { console.warn(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - patchElementProto') }
+        ShadyDOM.patch = function () { console.warn(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM) function call - patch') }
 
         // To be confirmed
         if (OMIT_ShadyDOM_EXPERIMENTAL & 2) {
           ShadyDOM.composedPath = function (e) {
             const t = (e || 0).target || null;
             if (!(t instanceof HTMLElement_)) {
-              console.log(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM&2) composedPath', t)
+              console.warn(3719, '[yt-js-engine-tamer] (OMIT_ShadyDOM&2) composedPath', t)
             }
             return t instanceof HTMLElement_ ? [t] : [];
           };
@@ -5021,7 +5373,7 @@
       const ShadyDOMSettings = ShadyDOM.settings;
 
       if (!(ShadyDOMSettings.inUse === true && ShadyDOM.inUse === true && (ShadyDOMSettings.handlesDynamicScoping || ShadyDOM.handlesDynamicScoping) === true)) {
-        console.log(3719, '[yt-js-engine-tamer] OMIT_ShadyDOM is not applied [02]', window.ShadyDOM);
+        console.error(3719, '[yt-js-engine-tamer] OMIT_ShadyDOM is not applied [02]', window.ShadyDOM);
         return false;
       }
 
@@ -5067,14 +5419,14 @@
                 lz = 1;
                 break;
               } else {
-                console.log(3719, '[yt-js-engine-tamer] FIX::ShadyDOM is not applied [nv:null]', nv);
+                console.error(3719, '[yt-js-engine-tamer] FIX::ShadyDOM is not applied [nv:null]', nv);
                 break;
               }
             }
 
             const sdp = Object.getOwnPropertyDescriptor(this || {}, 'ShadyDOM');
             if (!(sdp && sdp.configurable && sdp.get && sdp.set)) {
-              console.log(3719, '[yt-js-engine-tamer] OMIT_ShadyDOM is not applied [ incorrect PropertyDescriptor ]', nv);
+              console.error(3719, '[yt-js-engine-tamer] OMIT_ShadyDOM is not applied [ incorrect PropertyDescriptor ]', nv);
               break;
             }
 
@@ -5082,13 +5434,13 @@
 
             lz = 3;
 
-            console.log(3719, '[yt-js-engine-tamer] FIX::ShadyDOM << 02a >>', nv)
+            console.log('[yt-js-engine-tamer] FIX::ShadyDOM << 02a >>', nv)
 
             ret = 1;
 
           } while (0);
         } catch (e) {
-          console.log('[yt-js-engine-tamer] FIX::ShadyDOM << ERROR >>', e)
+          console.error('[yt-js-engine-tamer] FIX::ShadyDOM << ERROR >>', e)
         }
 
         if (!ret) b = nv;
@@ -5139,30 +5491,37 @@
   };
 
   // avoid REGEXP testPattern execution in Brave's scriptlet for performance boost
-  SCRIPTLET_REMOVE_PRUNE_propNeedles && (() => {
+  SCRIPTLET_REMOVE_PRUNE_propNeedles && (async () => {
     // const xhr = new XMLHttpRequest;
-    const pdOri = Object.getOwnPropertyDescriptor(Map.prototype, 'size');
-    if (!pdOri || pdOri.configurable !== true) return;
-    let propNeedles = null;
-    const pdNew = {
-      configurable: true,
-      enumerable: true,
-      get: function () {
-        propNeedles = this;
-        if (DEBUG_removePrune) debugger; // to locate Brave scriptlets
-        throw new Error();
+    let loadSeq = 0;
+    while (loadSeq < 4) {
+      const pdOri = Object.getOwnPropertyDescriptor(Map.prototype, 'size');
+      if (!pdOri || pdOri.configurable !== true) return;
+      let propNeedles = null;
+      const pdNew = {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          propNeedles = this;
+          if (DEBUG_removePrune) debugger; // to locate Brave scriptlets
+          throw new Error();
+        }
       }
+      Object.defineProperty(Map.prototype, 'size', pdNew);
+      try {
+        XMLHttpRequest.prototype.open.call(0); // open.call
+        // xhr.open.call(null)
+      } catch (e) { }
+      Object.defineProperty(Map.prototype, 'size', pdOri);
+      if (propNeedles) {
+        const entries = [...propNeedles.entries()];
+        propNeedles.clear();
+        console.log('[yt-js-engine-tamer] propNeedles is cleared from scriptlet', entries, propNeedles);
+        return;
+      }
+      if (loadSeq++) return;
+      await new Promise(r => nextBrowserTick_(r));
     }
-    Object.defineProperty(Map.prototype, 'size', pdNew);
-    try {
-      XMLHttpRequest.prototype.open.call(0);
-      // xhr.open.call(null)
-    } catch (e) { }
-    Object.defineProperty(Map.prototype, 'size', pdOri);
-    if (!propNeedles) return;
-    const entries = [...propNeedles.entries()];
-    propNeedles.clear();
-    console.log('[yt-js-engine-tamer] propNeedles is cleared from scriptlet', entries, propNeedles);
   })();
 
   if (FIX_XHR_REQUESTING) {
@@ -5175,13 +5534,16 @@
     XMLHttpRequest = (() => {
       const XMLHttpRequest_ = XMLHttpRequest;
       if ('__xmMc8__' in XMLHttpRequest_.prototype) return XMLHttpRequest_;
-      const url0 = createObjectURL(new Blob([], { type: 'text/plain' }));
+      const url0 = 'data:text/plain;base64,';
       const c = class XMLHttpRequest extends XMLHttpRequest_ {
         constructor(...args) {
           super(...args);
         }
         open(method, url, ...args) {
           let skip = false;
+          // [Intended design] The ads and logging requests are skipped by the substring matching of the whole URL, query string included.
+          // They are replaced by an empty data: URL such that YouTube still gets a normal completion. Watch history (/api/stats/ other than qoe and ads) is not skipped.
+          if (url instanceof hURL) url = url.href;
           if (!url || typeof url !== 'string') skip = true;
           else if (typeof url === 'string') {
             let turl = url[0] === '/' ? `.youtube.com${url}` : `${url}`;
@@ -5220,7 +5582,7 @@
                 Object.defineProperty(S, "responseText", {
                   get: () => {
                     if (this.__xmMc9__ === 3) return responseTextStore.get(this);
-                    const text = pd2.get.call(this);
+                    const text = reflectApply(pd2.get, this, []);
                     if (this.__xmMc9__ === 2) {
                       this.__xmMc9__ = 3;
                       responseTextStore.set(this, fixTimedText(text));
@@ -5391,7 +5753,7 @@
             euyVal = euyVal | 1;
             return -999;
           }
-          if (prop === 'target') {
+          if (prop === 'target' || prop === 'currentTarget') {
             euyVal = euyVal | 2;
             return euxElm
           }
@@ -5414,7 +5776,11 @@
       return { euzObj, euyEvt, setVal, getVal };
     }
 
+    // [Intended design] The listener is executed once with a fake event to see which properties it reads, as the minified names always change.
+    // Only the listeners containing "overscrollConfig" are executed. The fake objects throw for any unexpected access.
     let checkWheelListener = (callback) => {
+
+      if (!`${callback}`.includes('overscrollConfig')) return 'IGNORE'; // the listener is executed below, so skip the listeners not related
 
       let callbackIdentifier = '';
 
@@ -5422,7 +5788,8 @@
       try {
         const { euzObj, euyEvt, getVal, setVal } = checkWheelListenerObjs || (checkWheelListenerObjs = getObjsFn());
         setVal(0);
-        if (callback.call(euzObj, euyEvt) !== void 0) throw 'ErrorF99';
+        const r = reflectApply(callback, euzObj, [euyEvt]);
+        if (r !== void 0) throw 'ErrorF99';
         throw `RESULT${getVal()}`;
       } catch (e) {
         res = e;
@@ -5546,8 +5913,49 @@
     let byPassVal = null;
     let byPassCount = 0;
     let mmw = new Set();
+
+    const sharedAccessors = Symbol();
+    const noSharedAccessors = new Set();
+
+    /**
+     * YouTube: a.hasOwnProperty(b) || Object.defineProperty(a, b, { get() { ... this.polymerController[b] ... }, set(d) { ... } })
+     * The getters & setters only work with `this`, but they keep `a`. Therefore they are taken from a blank element instead of an element on the page.
+     */
+    const shareAccessors = (element) => {
+      const eProto = Reflect.getPrototypeOf(element);
+      eProto[sharedAccessors] = noSharedAccessors;
+      const cnt = element.polymerController;
+      if (!cnt || cnt === element || !element.loggingStatus) return;
+      const blank = document.createElement(element.localName);
+      if (Reflect.getPrototypeOf(blank) !== eProto) return;
+      const shared = new Set();
+      const descriptors = Object.getOwnPropertyDescriptors(blank);
+      for (const prop in descriptors) {
+        const { get, set } = descriptors[prop];
+        if (get && set) {
+          if (!reflectApply(f, eProto, [prop])) {
+            Object.defineProperty(eProto, prop, { get, set, enumerable: false, configurable: true });
+            shared.add(prop);
+          }
+        } else if (descriptors[prop].configurable && prop !== 'is') {
+          delete blank[prop];
+        }
+      }
+      eProto[sharedAccessors] = shared;
+    };
+
+    const countElement = (element, eProto) => {
+      let o = eProto[sharedAccessors];
+      if (!o || !reflectApply(f, eProto, [sharedAccessors])) o = eProto[sharedAccessors] = { count: 0, last: null };
+      if (o.last && kRef(o.last) === element) return;
+      o.last = mWeakRef(element);
+      if (++o.count === 3) {
+        Promise.resolve(element).then(shareAccessors).catch(console.warn);
+      }
+    };
+
     HTMLElement_.prototype.hasOwnProperty = function (prop) {
-      if (arguments.length !== 1) return f.apply(this, arguments);
+      if (arguments.length !== 1) return reflectApply(f, this, arguments);
       if (byPassVal !== null && typeof prop === 'string') {
 
         if (PROP_OverReInclusion_LIST.has(prop)) {
@@ -5556,6 +5964,15 @@
         }
         PROP_OverReInclusion_DEBUGLOG && mmw.add(prop);
 
+      }
+      if (SHARE_COMPONENT_ACCESSORS && typeof prop === 'string') {
+        const shared = this[sharedAccessors];
+        if (shared instanceof Set) {
+          if (shared.has(prop)) return true;
+        } else {
+          const eProto = Reflect.getPrototypeOf(this);
+          if (eProto !== HTMLElement_.prototype) countElement(this, eProto);
+        }
       }
       return this.hasOwnProperty72(prop);
     };
@@ -5662,17 +6079,23 @@
     });
 
     let checkConfig = true;
-    const flexibleItemDocMo = new MutationObserver(() => {
-      for (const s of document.querySelectorAll('ytd-menu-renderer[has-flexible-items]:not([b289ad])')) {
-        s.setAttribute('b289ad', '');
-        flexibleItemListMo.observe(s, { subtree: false, childList: true });
-        s.appendChild(document.createComment('.')).remove();
+    const selector = 'ytd-menu-renderer[has-flexible-items]:not([b289ad])';
+    const flexibleItemDocMo = new MutationObserver((mutations) => {
+      let check = document.querySelector(selector);
+      if (check) {
+        for (const s of document.querySelectorAll(selector)) {
+          s.setAttribute('b289ad', '');
+          flexibleItemListMo.observe(s, { subtree: false, childList: true });
+          s.appendChild(document.createComment('.')).remove();
+        }
       }
+
       if (checkConfig) {
         const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
         if (config && config.EXPERIMENT_FLAGS) {
           checkConfig = false;
           config.EXPERIMENT_FLAGS.web_fix_missing_action_buttons = true;
+          console.log('[yt-js-engine-tamer] web_fix_missing_action_buttons fix applied');
         }
       }
     });
@@ -5693,9 +6116,11 @@
             const f = () => {
               let t = proc();
               if (t) {
-                mo.disconnect();
-                mo.takeRecords();
-                mo = null;
+                if (mo) {
+                  mo.disconnect();
+                  mo.takeRecords();
+                  mo = null;
+                }
                 resolve(t);
               }
             }
@@ -5703,6 +6128,11 @@
             mo.observe(document, { subtree: true, childList: true })
             f();
             timeoutPromise && timeoutPromise.then(() => {
+              if (mo) {
+                mo.disconnect();
+                mo.takeRecords();
+                mo = null;
+              }
               resolve(null)
             });
           });
@@ -5718,10 +6148,423 @@
       const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
       if (config && config.EXPERIMENT_FLAGS) {
         config.EXPERIMENT_FLAGS.web_watch_get_updated_metadata_manager = true;
+        console.log('[yt-js-engine-tamer] web_watch_get_updated_metadata_manager fix applied');
         return true;
       }
     }).obtain();
   }
+
+  if (FIX_perfNow) {
+    observablePromise(() => {
+      const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
+      if (config && config.EXPERIMENT_FLAGS) {
+        config.EXPERIMENT_FLAGS.web_ensure_monotonic_history_timestamps = true;
+        console.log('[yt-js-engine-tamer] web_ensure_monotonic_history_timestamps fix applied');
+        return true;
+      }
+    }).obtain();
+  }
+
+  if (FIX_FLATTENED_NODES_LEAKAGE && !isChatRoomURL) {
+    // YouTube: w = Object.assign([], { __wiz_RqMYM: { flattened: [] } }); KS(() => { ... w.__wiz_RqMYM.flattened = p; w[0] = n; ... })
+    // The outer component (If) copies the nodes of the inner component (For) to its `flattened`. When only the inner one is updated, the removed nodes are still in the copy.
+    // `flattened` is only read immediately after it is written. w[0] is always up to date.
+
+    const flatten = (node, result) => {
+      if (node instanceof Array) {
+        for (const e of node) flatten(e, result);
+      } else if (node instanceof Node) {
+        result.push(node);
+      }
+      return result;
+    };
+
+    let pending = [];
+    const release = () => {
+      const arr = pending;
+      pending = [];
+      for (const o of arr) o.nodes = null;
+    };
+
+    class FlattenedNodes {
+      constructor(owner, nodes) {
+        this.owner = owner;
+        this.nodes = null;
+        this.flattened = nodes;
+      }
+      get flattened() {
+        return this.nodes || flatten(this.owner[0], []);
+      }
+      set flattened(nodes) {
+        if (!this.nodes && pending.push(this) === 1) Promise.resolve().then(release);
+        this.nodes = nodes;
+      }
+    }
+
+    // Array.prototype cannot be used here because YouTube checks `"__wiz_RqMYM" in N`
+    const assign = Object.assign;
+    let logged = false;
+    Object.assign = function (target, source) {
+      const r = reflectApply(assign, this, arguments);
+      if (arguments.length === 2 && source && target instanceof Array && target.length === 0) {
+        for (const key in source) {
+          const nodes = key.startsWith('__wiz_') && (source[key] || 0).flattened;
+          if (nodes instanceof Array) {
+            target[key] = new FlattenedNodes(target, nodes);
+            if (!logged) {
+              logged = true;
+              console.log('[yt-js-engine-tamer] FIX_FLATTENED_NODES_LEAKAGE fix applied');
+            }
+          }
+        }
+      }
+      return r;
+    };
+  }
+
+  // document.hidden can be modified by other scripts at any time (e.g. background playback), so the native getter is used.
+  const pdHiddenGet = (Object.getOwnPropertyDescriptor(Document.prototype, 'hidden') || 0).get;
+  const isPageHidden = () => reflectApply(pdHiddenGet, document, []);
+  const visibilityHandlers = new Set();
+  let checkLockRelease = null; // the function of the player to decide whether the lock can be given back
+
+  if ((FIX_HIDDEN_TAB_WEB_LOCK || FIX_IDLE_DATABASE_CONNECTIONS) && pdHiddenGet) {
+    const runVisibilityHandlers = () => {
+      for (const handler of visibilityHandlers) {
+        try {
+          handler();
+        } catch (e) {
+          console.warn(e);
+        }
+      }
+    };
+    reflectApply(pureAddEventListener, document, ['visibilitychange', (evt) => {
+      runVisibilityHandlers();
+    }]);
+    // The event can be blocked by other scripts, but the performance entries are still available.
+    if (typeof PerformanceObserver === 'function' && (PerformanceObserver.supportedEntryTypes || []).includes('visibility-state')) {
+      new PerformanceObserver(runVisibilityHandlers).observe({ type: 'visibility-state' });
+    }
+  }
+
+  if (FIX_HIDDEN_TAB_WEB_LOCK && pdHiddenGet && typeof LockManager === 'function' && typeof AbortController === 'function') {
+
+    // YouTube (player/offline.js): the tab with the lock "woffle_orchestration_leader:<user>" manages the offline downloads.
+    // It gives the lock back after 60s in the background if no download is running, but the other tabs are still in the queue, or get the lock one by one.
+    // So only the visible tab can be in the queue.
+    // For the lock already obtained, YouTube decides when it is given back. See checkLockRelease.
+    const lockRequest = LockManager.prototype.request;
+    let logged = false;
+
+    const visible = () => new Promise(resolve => {
+      const handler = () => {
+        if (isPageHidden()) return;
+        visibilityHandlers.delete(handler);
+        resolve();
+      };
+      visibilityHandlers.add(handler);
+    });
+
+    // YouTube only checks when document.visibilityState is changed, or a download is finished.
+    // Check again regularly because the previous check might be done before the download is finished.
+    const holdLock = async (lock, callback, check) => {
+      let timer = 0;
+      const handler = () => {
+        clearTimeout(timer);
+        try {
+          check();
+        } catch (e) {
+          console.warn(e); // the lock is still in use
+        }
+        timer = isPageHidden() ? setTimeout(handler, 90000) : 0; // longer than the 60s of YouTube
+      };
+      try {
+        const promise = callback(lock);
+        if (check) {
+          visibilityHandlers.add(handler);
+          handler();
+        }
+        return await promise;
+      } finally {
+        visibilityHandlers.delete(handler);
+        clearTimeout(timer);
+      }
+    };
+
+    const requestWhenVisible = async (lockManager, name, options, callback) => {
+      const check = checkLockRelease; // the lock is requested by the constructor right after the subscription
+      for (; ;) {
+        if (isPageHidden()) {
+          if (!logged) {
+            logged = true;
+            console.log('[yt-js-engine-tamer] FIX_HIDDEN_TAB_WEB_LOCK fix applied');
+          }
+          await visible();
+        }
+        const controller = new AbortController();
+        let granted = false;
+        const handler = () => {
+          if (isPageHidden()) controller.abort();
+        };
+        visibilityHandlers.add(handler);
+        try {
+          return await reflectApply(lockRequest, lockManager, [name, { ...options, signal: controller.signal }, (lock) => {
+            granted = true;
+            visibilityHandlers.delete(handler);
+            return holdLock(lock, callback, check || checkLockRelease);
+          }]);
+        } catch (e) {
+          if (granted || !controller.signal.aborted) throw e;
+        } finally {
+          visibilityHandlers.delete(handler);
+        }
+      }
+    };
+
+    LockManager.prototype.request = function (name, options, callback) {
+      if (typeof name === 'string' && name.startsWith('woffle_orchestration_leader:') && typeof callback === 'function' && !(options || 0).signal && !(options || 0).ifAvailable && !(options || 0).steal) {
+        return requestWhenVisible(this, name, options, callback);
+      }
+      return reflectApply(lockRequest, this, arguments);
+    };
+
+    /*
+
+      // e03ac44d @ 2026.12.31 - offline.js
+      // X6: no download (L), no action (J), initialized (D) and in the background -> give the lock back after 60s
+
+      X6 = function(a) {
+          a.L && a.J && a.D && a.visibility.isBackground() ? a.C.j(6E4) : a.C.stop()
+      }
+      this.visibility.subscribe("visibilitystatechange", () => { this.onVisibilityChange() }) // -> X6
+
+    */
+
+    // isBackground() reads document.visibilityState, which might be always "visible" due to other scripts. Then the lock is never given back.
+    // document.visibilityState is not touched. The actual state is only given to this check.
+    const fixSubscribe = (proto) => {
+      const subscribe = proto.subscribe;
+      proto.subscribe = function (type, fn) {
+        if (type === 'visibilitystatechange' && typeof fn === 'function' && typeof this.isBackground === 'function' && `${fn}`.includes('this.onVisibilityChange()')) {
+          const visibility = this;
+          checkLockRelease = () => {
+            const pd = Object.getOwnPropertyDescriptor(visibility, 'isBackground');
+            visibility.isBackground = isPageHidden;
+            try {
+              fn();
+            } finally {
+              delete visibility.isBackground;
+              if (pd) Object.defineProperty(visibility, 'isBackground', pd);
+            }
+          };
+        }
+        return reflectApply(subscribe, this, arguments);
+      };
+    };
+
+    const fixPlayerSubscribe = (_yt_player) => {
+      let found = false;
+      for (const k of Reflect.ownKeys(_yt_player)) {
+        const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
+        const proto = typeof v === 'function' ? v.prototype : null;
+        if (proto && objectHasOwn(proto, 'subscribe') && objectHasOwn(proto, 'publish') && objectHasOwn(proto, 'unsubscribeByKey') && proto.subscribe.length === 3) {
+          found = true;
+          fixSubscribe(proto);
+        }
+      }
+      if (!found) console.warn('[yt-js-engine-tamer] FIX_HIDDEN_TAB_WEB_LOCK: subscribe is not found');
+    };
+
+    // The player and its lock are created in the same task as the player script, so MutationObserver is too late.
+    // The visibility object of the player calls document.addEventListener('visibilitychange', ...) first.
+    if (!isChatRoomURL) {
+      const addEventListener = EventTarget_F.prototype.addEventListener;
+      let done = false;
+      const addEventListenerForPlayer = function (type, handler, option) {
+        if (!done && type === 'visibilitychange' && this === document && typeof (window._yt_player || 0) === 'object') {
+          done = true;
+          if (EventTarget_F.prototype.addEventListener === addEventListenerForPlayer) EventTarget_F.prototype.addEventListener = addEventListener;
+          fixPlayerSubscribe(window._yt_player);
+        }
+        return reflectApply(addEventListener, this, arguments);
+      };
+      EventTarget_F.prototype.addEventListener = addEventListenerForPlayer;
+    }
+
+  }
+
+  if (FIX_IDLE_DATABASE_CONNECTIONS && pdHiddenGet && typeof IDBFactory === 'function' && typeof IDBVersionChangeEvent === 'function') {
+
+    // YouTube caches every connection and only closes it by its "versionchange" handler, which also clears the cache such that the next use opens the database again.
+    // Direct db.close() is not used because the cache would keep the closed connection, and all later transactions fail.
+    // "swpushnotificationsdb" is excluded because YouTube has no such handler for it.
+    const databaseNames = new Set(['YtIdbMeta', 'LogsDatabaseV2', 'PersistentEntityStoreDb', 'ServiceWorkerLogsDatabase', 'yt-idb-pref-storage', 'yt-it-response-store', 'yt-player-local-media', 'ytGcfConfig']);
+    const IDLE_TIME = 20000;
+    const connections = new Map(); // IDBDatabase -> last used time
+    let timer = 0;
+    let logged = false;
+
+    // [Intended design] No tracking of active transactions or explicit close() is required.
+    // db.close() waits for the running transactions to complete, and closing a closed connection has no effect.
+    const closeIdleConnections = () => {
+      timer = 0;
+      if (!isPageHidden()) return;
+      const now = performance.now();
+      for (const [db, lastUsed] of connections) {
+        if (now - lastUsed < IDLE_TIME - 1000) continue;
+        connections.delete(db);
+        db.dispatchEvent(new IDBVersionChangeEvent('versionchange', { oldVersion: db.version, newVersion: db.version }));
+        if (!logged) {
+          logged = true;
+          console.log('[yt-js-engine-tamer] FIX_IDLE_DATABASE_CONNECTIONS fix applied');
+        }
+      }
+      schedule();
+    };
+
+    const schedule = () => {
+      if (!timer && connections.size > 0 && isPageHidden()) timer = setTimeout(closeIdleConnections, IDLE_TIME);
+    };
+
+    const onOpened = (evt) => {
+      const db = evt.target.result;
+      connections.set(db, performance.now());
+      db.addEventListener('close', () => connections.delete(db)); // closed by the browser
+      schedule();
+    };
+
+    const dbOpen = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name) {
+      const request = reflectApply(dbOpen, this, arguments);
+      if (typeof name === 'string' && databaseNames.has(name.split(':', 1)[0])) request.addEventListener('success', onOpened);
+      return request;
+    };
+
+    const dbTransaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function () {
+      if (connections.has(this)) connections.set(this, performance.now());
+      return reflectApply(dbTransaction, this, arguments);
+    };
+
+    visibilityHandlers.add(schedule);
+
+  }
+
+  if ((HISTORY_CACHE_MAX_PAGES > 0 || FIX_HISTORY_WRONG_PAGE) && !isChatRoomURL) {
+
+    // YouTube: when a page has to be requested again for Back/Forward, the data of the page being left is saved to the entry of the requested page.
+    // It is replaced after the page is loaded. If the user leaves before that, the entry keeps the wrong page.
+    const fixHistoryCache = (cache) => {
+      const cacheSet = cache.set;
+      if (typeof cacheSet !== 'function' || cacheSet.length !== 2) return;
+      const entryTimes = new WeakMap(); // page data -> the history entry which it is saved to
+      let wrongData = null;
+      let wrongEntryTime = 0;
+      const isCurrentURL = (url) => {
+        const u = new URL(url, location.origin);
+        return u.pathname === location.pathname && u.search === location.search;
+      };
+      cache.set = function (entryTime, snapshot) {
+        const data = (snapshot || 0).rootData;
+        if (data && typeof data === 'object') {
+          if (data === wrongData && entryTime === wrongEntryTime) return;
+          const savedEntryTime = entryTimes.get(data);
+          if (savedEntryTime && savedEntryTime !== entryTime && entryTime === (history.state || 0).entryTime && typeof data.url === 'string' && !isCurrentURL(data.url)) {
+            wrongData = data;
+            wrongEntryTime = entryTime;
+            return;
+          }
+          entryTimes.set(data, entryTime);
+        }
+        return reflectApply(cacheSet, this, arguments);
+      };
+      console.log('[yt-js-engine-tamer] FIX_HISTORY_WRONG_PAGE fix applied');
+    };
+
+    // YouTube: constructor(...g) { super(...g); this.historyEntryTime = 0; this.historySnapshotCache = this.createHistoryCache() }
+    Object.defineProperty(Object.prototype, 'historySnapshotCache', {
+      get() {
+        return undefined;
+      },
+      set(nv) {
+        Object.defineProperty(this, 'historySnapshotCache', { value: nv, writable: true, enumerable: true, configurable: true });
+        if (nv && nv.maxSize > 0 && nv.timeToDataCache instanceof Map) {
+          delete Object.prototype.historySnapshotCache;
+          if (HISTORY_CACHE_MAX_PAGES > 0 && nv.maxSize > HISTORY_CACHE_MAX_PAGES) {
+            nv.maxSize = HISTORY_CACHE_MAX_PAGES + 1; // the current page is also saved when the user goes back
+            console.log(`[yt-js-engine-tamer] historySnapshotCache.maxSize = ${HISTORY_CACHE_MAX_PAGES}`);
+          }
+          FIX_HISTORY_WRONG_PAGE && fixHistoryCache(nv);
+        }
+      },
+      enumerable: false,
+      configurable: true
+    });
+  }
+
+  FIX_SEARCH_PAGE_TITLE && !isChatRoomURL && whenCEDefined('ytd-search').then(() => {
+    // YouTube: ytd-search updates the title only in dataChanged(). The data is not changed when the user goes back to the same results.
+    const cProto = insp(document.createElement('ytd-search')).constructor.prototype; // the methods are not available before the first element is created
+    const loadPage_ = cProto.loadPage_;
+    if (typeof loadPage_ !== 'function' || loadPage_.length !== 1 || typeof cProto.updateTitle !== 'function' || cProto.updateTitle.length !== 0) {
+      console.warn('[yt-js-engine-tamer] FIX_SEARCH_PAGE_TITLE is not applied. YouTube engine changed.');
+      return;
+    }
+    cProto.loadPage_ = function (data) {
+      const isSameData = data && this.data === data;
+      const r = reflectApply(loadPage_, this, arguments);
+      if (isSameData) this.updateTitle();
+      return r;
+    };
+    console.log('[yt-js-engine-tamer] FIX_SEARCH_PAGE_TITLE fix applied');
+  });
+
+  FIX_DOM_REPEAT_TEMPLATE_LEAKAGE && whenCEDefined('dom-repeat').then(() => {
+    // YouTube: templateInfo.templatizeInstanceClass is created once for each template.
+    // Its forwardHostProp & notifyInstanceProp keep the dom-repeat which creates the class. Let a blank dom-repeat create it.
+    const proto = customElements.get('dom-repeat').prototype;
+    const ensureTemplatized = proto.__ensureTemplatized;
+    if (typeof ensureTemplatized !== 'function' || ensureTemplatized.length !== 0) return;
+
+    const createTemplateClass = (owner) => {
+      const template = owner._templateInfo ? null : owner.querySelector('template');
+      const templateInfo = (template || owner)._templateInfo;
+      if (!templateInfo || templateInfo.templatizeInstanceClass) return;
+      const blank = document.createElement('dom-repeat');
+      const source = template ? blank.appendChild(document.createElement('template')) : blank;
+      source._templateInfo = templateInfo;
+      source.__dataHost = (template || owner).__dataHost;
+      blank.as = owner.as;
+      blank.indexAs = owner.indexAs;
+      blank.itemsIndexAs = owner.itemsIndexAs;
+      blank.mutableData = owner.mutableData;
+      reflectApply(ensureTemplatized, blank, []);
+      blank.__ctor = blank.template = source.__templatizeOwner = source.__dataHost = null;
+    };
+
+    proto.__ensureTemplatized = function () {
+      if (!this.__ctor) {
+        try {
+          createTemplateClass(this);
+        } catch (e) {
+          console.warn('[yt-js-engine-tamer] FIX_DOM_REPEAT_TEMPLATE_LEAKAGE', e);
+        }
+      }
+      return reflectApply(ensureTemplatized, this, arguments);
+    };
+  }).catch(console.warn);
+
+  if (FIX_STAMPER_CACHE_LEAKAGE) {
+    observablePromise(() => {
+      const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
+      if (config && config.EXPERIMENT_FLAGS) {
+        config.EXPERIMENT_FLAGS.web_stamper_release_mutation_cache_on_unmount = true;
+        console.log('[yt-js-engine-tamer] web_stamper_release_mutation_cache_on_unmount fix applied');
+        return true;
+      }
+    }).obtain();
+  }
+
 
   if (FIX_ROLLING_NUMBER_UPDATE) {
 
@@ -5813,12 +6656,12 @@
                 ) : 0;
 
             if (caseInt === 6 && t.previousCharacter && t.character && rnt.__previousRender61__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr62::${t.previousCharacter}>${t.character}`] === rnt.__previousRender61__) {
+              if (rnt.__previousKey__ === `lcr62::${t.previousCharacter}>${t.character}`) {
                 return rnt.__previousRender61__;
               }
             }
             if (caseInt === 1 && t.numberText.length > 0 && rnt.__previousRender61__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr65::${t.numberValue}>${t.numberText}`] === rnt.__previousRender61__) {
+              if (rnt.__previousKey__ === `lcr65::${t.numberValue}>${t.numberText}`) {
                 return rnt.__previousRender61__;
               }
             }
@@ -5883,12 +6726,12 @@
                 ) : 0;
 
             if (caseInt === 6 && t.previousCharacter && t.character && rnt.__previousRender63__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr62::${t.previousCharacter}>${t.character}`] === rnt.__previousRender63__) {
+              if (rnt.__previousKey__ === `lcr62::${t.previousCharacter}>${t.character}`) {
                 return rnt.__previousRender63__;
               }
             }
             if (caseInt === 1 && t.numberText.length > 0 && rnt.__previousRender63__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr65::${t.numberValue}>${t.numberText}`] === rnt.__previousRender63__) {
+              if (rnt.__previousKey__ === `lcr65::${t.numberValue}>${t.numberText}`) {
                 return rnt.__previousRender63__;
               }
             }
@@ -5952,7 +6795,7 @@
               rnt.__previousRender61__ = undefined;
               rnt.__previousRender63__ = undefined;
             }
-            if (c33) rnt[c33] = r;
+            rnt.__previousKey__ = c33;
           }
           return r;
         }
@@ -6048,7 +6891,7 @@
       if (!activeModules.push8792 && activeModules.push) {
         activeModules.push8792 = activeModules.push;
         activeModules.push = function (a, ...args) {
-          checkFn(a);
+          for (const module of arguments) checkFn(module);
           let r = args.length >= 1 ? this.push8792(a, ...args) : this.push8792(a);
           return r;
         }
@@ -6136,7 +6979,39 @@
           }
         }
       }
+
+      // YouTube: the metadata of the previous live stream is still requested before the response of the next video is ready.
+      // The result is applied to the page without checking the video.
+      const fetchingEndpoints = new Set();
+      const isObsoleteEndpoint = (endpoint) => {
+        const videoId = ((endpoint || 0).updatedMetadataEndpoint || 0).videoId;
+        if (!videoId || location.pathname !== '/watch' || new URLSearchParams(location.search).get('v') === videoId) return false;
+        // the URL is changed earlier than the page. The current video is still the previous one if the navigation is not finished.
+        const playerData = insp(document.querySelector('ytd-watch-flexy')).playerData;
+        const playerVideoId = ((playerData || 0).videoDetails || 0).videoId;
+        return !!playerVideoId && playerVideoId !== videoId;
+      };
+      const metadataActions = new Set(['yt-update-title-action', 'yt-update-description-action', 'yt-update-viewership-action', 'yt-update-date-text-action']);
+      let actionRouter = null;
+      const hookActionRouter = () => {
+        // YouTube: onYtAction_(N) { this.actionRouter_.handleAction(N.detail) }
+        actionRouter = insp(document.querySelector('ytd-app')).actionRouter_;
+        const handleAction = (actionRouter || 0).handleAction;
+        if (typeof handleAction !== 'function' || handleAction.length !== 1) return;
+        actionRouter.handleAction = function (action) {
+          if (fetchingEndpoints.size > 0 && metadataActions.has((action || 0).actionName)) {
+            for (const endpoint of fetchingEndpoints) if (isObsoleteEndpoint(endpoint)) return;
+          }
+          return reflectApply(handleAction, this, arguments);
+        };
+      };
+
       aProto.fetchUpdatedMetadata = function (t, P) {
+
+        if (FIX_OBSOLETE_LIVE_METADATA) {
+          if (isObsoleteEndpoint(t)) return Promise.resolve();
+          if (!actionRouter) hookActionRouter();
+        }
 
         // if (!qxt) {
         //   qxt = true;
@@ -6151,7 +7026,13 @@
         //   });
         // }
         const [promise, D] = yieldResultWrapping(() => this.fetchUpdatedMetadata517(t, P));
+        if (FIX_OBSOLETE_LIVE_METADATA && t && typeof (promise || 0).then === 'function') {
+          fetchingEndpoints.add(t);
+          const fetched = () => { fetchingEndpoints.delete(t); };
+          promise.then(fetched, fetched);
+        }
         if (D) promise.then(() => {
+          if (FIX_OBSOLETE_LIVE_METADATA && isObsoleteEndpoint(t)) return;
           const yieldResult = D.yieldResult;
           if (yieldResult) {
             const mutations = (((yieldResult || 0).frameworkUpdates || 0).entityBatchUpdate || 0).mutations;
@@ -6247,7 +7128,7 @@
 
   ;(FIX_RESIZED_HEADER_HEIGHT || ENHANCE_RESIZABLE_HEADER_LAYOUTING_WITH_NEXTTICK) && whenCEDefined('tp-yt-app-header-layout').then(async () => {
 
-    dummy = document.createElement('tp-yt-app-header-layout');
+    const dummy = document.createElement('tp-yt-app-header-layout');
 
     let cProto;
     if (!(dummy instanceof Element)) return;
@@ -6275,36 +7156,40 @@
             bypass = true;
             if (!methodController.__functionInCall7018__) {
               methodController.__functionInCall7018__ = true;
-              if (ENABLE_SUB_COMPONENT_RELAYOUT) {
-                // required for updating the style.transform3d for scrolling
-                const elements = k.querySelectorAll("[class]");
-                const mArray = [];
-                for (const element of elements) {
-                  const eK = element;
-                  const eT = insp(eK);
-                  const methodController = eT._updateLayoutStates ? eT : eK._updateLayoutStates ? eK : null;
-                  const _updateLayoutStates = (methodController || 0)._updateLayoutStates;
-                  if (typeof _updateLayoutStates === "function") {
-                    if (_updateLayoutStates.length !== 0) {
-                      console.warn("Unsupported _updateLayoutStates on " + (element.is || element.nodeName));
-                      continue;
+              try {
+                if (ENABLE_SUB_COMPONENT_RELAYOUT) {
+                  // required for updating the style.transform3d for scrolling
+                  const elements = k.querySelectorAll("[class]");
+                  const mArray = [];
+                  for (const element of elements) {
+                    const eK = element;
+                    const eT = insp(eK);
+                    const methodController = eT._updateLayoutStates ? eT : eK._updateLayoutStates ? eK : null;
+                    const _updateLayoutStates = (methodController || 0)._updateLayoutStates;
+                    if (typeof _updateLayoutStates === "function") {
+                      if (_updateLayoutStates.length !== 0) {
+                        console.warn("Unsupported _updateLayoutStates on " + (element.is || element.nodeName));
+                        continue;
+                      }
+                      mArray.push(methodController);
                     }
-                    mArray.push(methodController);
+                  }
+                  for (let mJ = mArray.length; --mJ >= 0;) {
+                    const mT = mArray[mJ];
+                    if (!updatedSet.has(mT)) {
+                      updatedSet.add(mT);
+                      if (mT.performUpdate && typeof mT.performUpdate === "function" && mT.performUpdate.length === 0 && mT.useRaf === true) mT.performUpdate();
+                      else mT._updateLayoutStates();
+                    }
                   }
                 }
-                for (let mJ = mArray.length; --mJ >= 0;) {
-                  const mT = mArray[mJ];
-                  if (!updatedSet.has(mT)) {
-                    updatedSet.add(mT);
-                    if (mT.performUpdate && typeof mT.performUpdate === "function" && mT.performUpdate.length === 0 && mT.useRaf === true) mT.performUpdate();
-                    else mT._updateLayoutStates();
-                  }
+                // with js tamer settings, this will be called few times (e.g. 3 times)
+                if (!updatedSet.has(methodController)) {
+                  updatedSet.add(methodController);
+                  methodController.performUpdate();
                 }
-              }
-              // with js tamer settings, this will be called few times (e.g. 3 times)
-              if (!updatedSet.has(methodController)) {
-                updatedSet.add(methodController);
-                methodController.performUpdate();
+              } catch (e) {
+                console.warn(e);
               }
               methodController.__functionInCall7018__ = false;
             }
@@ -6316,7 +7201,7 @@
       const observer = new ResizeObserver((entries) => {
         if (!triggerFlag) {
           triggerFlag = true;
-          nextBrowserTick(collectedRelayoutFn);
+          nextBrowserTick_(collectedRelayoutFn);
         }
       });
       cProto.performUpdate75 = cProto.performUpdate;
@@ -6360,10 +7245,14 @@
         if (this.__functionInCall7018__) return;
         if (this.useRaf && (!this.rafId || this.rafId < 0)) {
           // normal path
-          nextBrowserTick(() => {
+          nextBrowserTick_(() => {
             if (!this.__functionInCall7018__) {
               this.__functionInCall7018__ = true;
-              this.performUpdate();
+              try {
+                this.performUpdate();
+              } catch (e) {
+                console.warn(e);
+              }
               this.__functionInCall7018__ = false;
             }
           });
@@ -6371,7 +7260,11 @@
           // not used
           if (!this.__functionInCall7018__) {
             this.__functionInCall7018__ = true;
-            this.performUpdate();
+            try {
+              this.performUpdate();
+            } catch (e) {
+              console.warn(e);
+            }
             this.__functionInCall7018__ = false;
           }
         }
@@ -6388,6 +7281,9 @@
 
   const queueMicrotask_ = typeof queueMicrotask === 'function' ? queueMicrotask : (f) => (Promise.resolve().then(f), void 0);
 
+  // report as uncaught without stopping the caller
+  const reportError_ = (e) => queueMicrotask_(() => { throw e });
+
   FIX_ICON_RENDER && whenCEDefined('yt-icon').then(async () => {
 
 
@@ -6400,7 +7296,7 @@
     //   await new Promise(r=>setTimeout(r,0));
     // }
 
-    dummy = document.createElement('yt-icon');
+    const dummy = document.createElement('yt-icon');
 
     let cProto;
     if (!(dummy instanceof Element)) return;
@@ -6433,7 +7329,11 @@
       const tasks = taskStack.slice();
       taskStack.length = 0;
       for (const task of tasks) {
-        task();
+        try {
+          task();
+        } catch (e) {
+          reportError_(e);
+        }
       }
     })
     const cm = document.createComment('1');
@@ -6457,11 +7357,14 @@
 
       const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
 
-      config.EXPERIMENT_FLAGS.wil_icon_render_when_idle = false;        // single rendering
-      config.EXPERIMENT_FLAGS.wil_icon_load_immediately = true;         // single rendering
-      // config.EXPERIMENT_FLAGS.wil_icon_use_mask_rendering = false;   // DON'T!
-      config.EXPERIMENT_FLAGS.wil_icon_network_first = true;            // single rendering
+      if (config.EXPERIMENT_FLAGS) {
+        config.EXPERIMENT_FLAGS.wil_icon_render_when_idle = false;        // single rendering
+        config.EXPERIMENT_FLAGS.wil_icon_load_immediately = true;         // single rendering
+        // config.EXPERIMENT_FLAGS.wil_icon_use_mask_rendering = false;   // DON'T!
+        config.EXPERIMENT_FLAGS.wil_icon_network_first = true;            // single rendering
 
+        console.log('[yt-js-engine-tamer] wil_icon_* fix applied');
+      }
 
       // this.renderingMode = _.x("wil_icon_use_mask_rendering") ? 1 : 0;
       // this.isNetworkFirstStrategy = _.x("wil_icon_network_first");
@@ -6548,7 +7451,8 @@
       return this.useYtSysIconsetForMissingIcons671(...arguments);
     }
 
-    cProto.getIconManager = function () { // 10+
+    // 2026.12.30: getIconManager and getIconShapeData are removed
+    if (cProto.getIconManager671) cProto.getIconManager = function () { // 10+
 
       if (!this.__ytIconSetup588__) setupYtIcon(this);
       if (!this.__resolved__) this.__resolved__ = {};
@@ -6557,7 +7461,7 @@
       return r;
     }
 
-    cProto.getIconShapeData = function () { // 10+
+    if (cProto.getIconShapeData671) cProto.getIconShapeData = function () { // 10+
 
       if (!this.__ytIconSetup588__) setupYtIcon(this);
 
@@ -6579,80 +7483,6 @@
 
   });
 
-
-  /**
-   * Compute the Longest Common Subsequence between two arrays.
-   * Returns an array of the LCS elements (in order).
-   */
-  function computeLCS(a, b) {
-    // Input validation
-    if (!Array.isArray(a) || !Array.isArray(b)) {
-      throw new Error('Inputs must be arrays');
-    }
-
-    const n = a.length, m = b.length;
-    // Early termination for trivial cases
-    if (n === 0 || m === 0) return [];
-    // Check for shallow equality
-    if (n === m && a.every((x, i) => x === b[i])) return a.slice();
-
-    // Use smaller dimension for space optimization
-    if (n > m) return computeLCS(b, a); // Ensure n <= m
-
-    // dp[i%2][j] = length of LCS of a[i..] and b[j..]
-    // Use Uint32Array for robustness with long sequences
-    const dp = [
-      new Uint32Array(m + 1),
-      new Uint32Array(m + 1),
-    ];
-    // Store predecessor for backtracking: 0=diagonal, 1=down, 2=right
-    // Optimize space by storing only necessary entries
-    const pred = new Uint8Array(n * m); // Single array for moves
-
-    for (let i = n - 1; i >= 0; i--) {
-      const curr = i % 2;
-      const next = 1 - curr;
-      // Clear current row for reuse
-      dp[curr].fill(0);
-
-      for (let j = m - 1; j >= 0; j--) {
-        const idx = i * m + j;
-        if (a[i] === b[j]) {
-          dp[curr][j] = dp[next][j + 1] + 1;
-          pred[idx] = 0; // Diagonal
-        } else if (dp[next][j] >= dp[curr][j + 1]) {
-          dp[curr][j] = dp[next][j];
-          pred[idx] = 1; // Down
-        } else {
-          dp[curr][j] = dp[curr][j + 1];
-          pred[idx] = 2; // Right
-        }
-      }
-    }
-
-    // Check for potential overflow
-    if (dp[0][0] > 0xFFFFFFFF) {
-      throw new Error('LCS length exceeds safe integer limit');
-    }
-
-    // Backtrack to build the actual LCS
-    const lcs = [];
-    let i = 0, j = 0;
-    while (i < n && j < m) {
-      const idx = i * m + j;
-      const p = pred[idx];
-      if (p === 0) {
-        lcs.push(a[i]);
-        i++; j++;
-      } else if (p === 1) {
-        i++;
-      } else {
-        j++;
-      }
-    }
-    return lcs;
-  }
-
   /**
    * Given original[] and modified[], produce an array of splice-ops:
    *   [ [start0, deleteCount0, addedItems0],
@@ -6663,120 +7493,434 @@
    *   for (let [s, d, adds] of ops) arr.splice(s, d, ...adds);
    * arr will equal modified.
    */
-  function diffSplices(original, modified) {
-    // Input validation
-    if (!Array.isArray(original) || !Array.isArray(modified)) {
-      throw new Error('Inputs must be arrays');
+
+  const diffSplices = (() => {
+
+    /*
+     * Maximum pending Hirschberg depth is bounded by log2(Array.length).
+     * JS arrays are limited to < 2^32 elements, so 136 uint32 slots is enough:
+     *
+     *   (32 levels + root + margin) * 4 values/frame
+     */
+    const HIRSCHBERG_STACK_SIZE = 136;
+
+    let workspaceRef = null;
+
+    /*
+     * Intentionally produces a dense array.
+     *
+     * Array.prototype.slice() would preserve holes, changing the behavior
+     * of the original implementation.
+     */
+    function denseCopy(array, start, end) {
+      const n = end - start;
+      const out = new Array(n);
+
+      for (let i = 0; i < n; ++i)
+        out[i] = array[start + i];
+
+      return out;
     }
 
-    const origLen = original.length;
-    const modLen = modified.length;
-    // Early termination for trivial cases
-    if (origLen === 0 && modLen === 0) return [];
-    if (origLen === 0) return [[0, 0, modified.slice()]];
-    if (modLen === 0) return [[0, origLen, []]];
+    function diffSplices(original, modified) {
+      if (!Array.isArray(original) || !Array.isArray(modified))
+        throw new Error('Inputs must be arrays');
 
-    // Trim common prefix and suffix
-    let prefixLen = 0;
-    while (prefixLen < origLen && prefixLen < modLen && original[prefixLen] === modified[prefixLen]) {
-      prefixLen++;
-    }
-    let suffixLen = 0;
-    while (
-      suffixLen < origLen - prefixLen &&
-      suffixLen < modLen - prefixLen &&
-      original[origLen - 1 - suffixLen] === modified[modLen - 1 - suffixLen]
-    ) {
-      suffixLen++;
-    }
+      const origLen = original.length;
+      const modLen = modified.length;
 
-    // Cache references for speed
-    const orig = original.slice(prefixLen, origLen - suffixLen);
-    const mod = modified.slice(prefixLen, modLen - suffixLen);
-    const lcs = computeLCS(orig, mod);
-    // Pre-allocate ops array, accounting for potential moves
-    const ops = new Array(Math.ceil((orig.length + mod.length) / 1.5));
-    let opCount = 0;
+      if (!origLen)
+        return modLen ? [[0, 0, modified.slice()]] : [];
 
-    let i = 0, j = 0, k = 0;
-    let curIndex = prefixLen;
-    const lcsLen = lcs.length;
+      if (!modLen)
+        return [[0, origLen, []]];
 
-    while (k < lcsLen) {
-      const match = lcs[k];
-      let deleteCount = 0;
-      const deleted = [];
-      const added = [];
 
-      // 1) Collect deletions up to the next common element
-      while (i < orig.length && orig[i] !== match) {
-        deleted.push(orig[i]);
-        deleteCount++;
-        i++;
+      /*
+       * Strip equal prefix.
+       */
+      const minLen = origLen < modLen ? origLen : modLen;
+
+      let prefix = 0;
+
+      while (
+        prefix < minLen &&
+        original[prefix] === modified[prefix]
+      ) ++prefix;
+
+
+      /*
+       * Strip equal suffix.
+       */
+      let origEnd = origLen;
+      let modEnd = modLen;
+
+      while (
+        origEnd > prefix &&
+        modEnd > prefix &&
+        original[origEnd - 1] === modified[modEnd - 1]
+      ) {
+        --origEnd;
+        --modEnd;
       }
 
-      // 2) Collect insertions up to that same element
-      while (j < mod.length && mod[j] !== match) {
-        added.push(mod[j]);
-        j++;
+
+      const origMidLen = origEnd - prefix;
+      const modMidLen = modEnd - prefix;
+
+      if (!origMidLen && !modMidLen)
+        return [];
+
+      if (!origMidLen)
+        return [[prefix, 0, modified.slice(prefix, modEnd)]];
+
+      if (!modMidLen)
+        return [[prefix, origMidLen, []]];
+
+
+      const ops = [];
+
+      let oi = prefix;
+      let mj = prefix;
+      let curIndex = prefix;
+
+
+      /*
+       * Keep B as the shorter sequence, minimizing O(min(n,m)) storage.
+       */
+      let A = original;
+      let B = modified;
+
+      let aBase = prefix;
+      let bBase = prefix;
+
+      let aLen = origMidLen;
+      let bLen = modMidLen;
+
+      if (bLen > aLen) {
+        [A, B] = [B, A];
+        [aBase, bBase] = [bBase, aBase];
+        [aLen, bLen] = [bLen, aLen];
       }
 
-      // 3) Check for a move (deleted segment matches inserted segment)
-      let isMove = false;
-      if (deleteCount > 0 && deleteCount === added.length) {
-        isMove = deleted.every((x, idx) => x === added[idx]);
-        if (isMove) {
-          // If a move, split into delete and insert at different indices
-          if (deleteCount > 0) {
-            ops[opCount++] = [curIndex, deleteCount, []]; // Delete at current index
-            ops[opCount++] = [curIndex, 0, added]; // Insert at same index
-            curIndex += added.length; // Advance past inserted items
+
+      /*
+       * Weakly cached reusable workspace.
+       *
+       * Important optimization:
+       * don't allocate another WeakRef when the previous workspace survived.
+       */
+      let ws = kRef(workspaceRef);
+
+      if (!ws) {
+        ws = {
+          forward: new Uint32Array(0),
+          reverse: new Uint32Array(0),
+          stack: new Uint32Array(HIRSCHBERG_STACK_SIZE),
+        };
+        workspaceRef = mWeakRef(ws);
+      }
+
+      let required = bLen + 1;
+      // ensureWorkspace(ws, bLen + 1);
+      if (ws.forward.length < required) {
+        let capacity = ws.forward.length || 16;
+        // Avoid bitwise << overflow: JS bitwise operators are signed int32.
+        while (capacity < required) {
+          capacity *= 2;
+          if (capacity > required && capacity > 0x7fffffff) {
+            capacity = required;
+            break;
           }
         }
+        ws.forward = new Uint32Array(capacity);
+        ws.reverse = new Uint32Array(capacity);
       }
 
-      // 4) Combine delete and insert into a single operation if not a move
-      if (!isMove && (deleteCount > 0 || added.length > 0)) {
-        ops[opCount++] = [curIndex, deleteCount, added];
-        curIndex += added.length; // Advance past inserted items
+      const forward = ws.forward;
+      const reverse = ws.reverse;
+      const stack = ws.stack;
+
+
+      /*
+       * Iterative Hirschberg.
+       *
+       * Stack frame:
+       *
+       *   aStart, aEnd, bStart, bEnd
+       */
+      let sp = 0;
+
+      stack[sp++] = 0;
+      stack[sp++] = aLen;
+      stack[sp++] = 0;
+      stack[sp++] = bLen;
+
+
+      while (sp) {
+        const bEnd = stack[--sp];
+        const bStart = stack[--sp];
+        const aEnd = stack[--sp];
+        const aStart = stack[--sp];
+
+        const aLength = aEnd - aStart;
+        const bLength = bEnd - bStart;
+
+        if (!aLength || !bLength)
+          continue;
+
+
+        /*
+         * Handle one-element base cases without calling emitMatch().
+         * This removes the per-invocation closure and hot-path function call.
+         */
+        let matched = false;
+        let match;
+
+        if (aLength === 1) {
+          const value = A[aBase + aStart];
+
+          for (let j = bStart; j < bEnd; ++j) {
+            if (B[bBase + j] === value) {
+              match = value;
+              matched = true;
+              break;
+            }
+          }
+        }
+        else if (bLength === 1) {
+          const value = B[bBase + bStart];
+
+          for (let i = aStart; i < aEnd; ++i) {
+            if (A[aBase + i] === value) {
+              match = value;
+              matched = true;
+              break;
+            }
+          }
+        }
+        else {
+          const aMid = (aStart + aEnd) >>> 1;
+
+
+          /*
+           * Forward LCS row.
+           */
+          forward.fill(0, 0, bLength + 1);
+
+          for (let i = aStart; i < aMid; ++i) {
+            const av = A[aBase + i];
+            let diag = 0;
+
+            let k = 1;
+            let bi = bBase + bStart;
+
+            for (; k <= bLength; ++k, ++bi) {
+              const up = forward[k];
+
+              if (av === B[bi]) {
+                forward[k] = diag + 1;
+              }
+              else {
+                const left = forward[k - 1];
+
+                if (left > up)
+                  forward[k] = left;
+              }
+
+              diag = up;
+            }
+          }
+
+
+          /*
+           * Reverse LCS row.
+           */
+          reverse.fill(0, 0, bLength + 1);
+
+          for (let i = aEnd - 1; i >= aMid; --i) {
+            const av = A[aBase + i];
+            let diag = 0;
+
+            let k = bLength - 1;
+            let bi = bBase + bStart + k;
+
+            for (; k >= 0; --k, --bi) {
+              const down = reverse[k];
+
+              if (av === B[bi]) {
+                reverse[k] = diag + 1;
+              }
+              else {
+                const right = reverse[k + 1];
+
+                if (right > down)
+                  reverse[k] = right;
+              }
+
+              diag = down;
+            }
+          }
+
+
+          /*
+           * Select optimal B split.
+           */
+          let bestK = 0;
+          let bestScore = reverse[0];
+
+          for (let k = 1; k <= bLength; ++k) {
+            const score = forward[k] + reverse[k];
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestK = k;
+            }
+          }
+
+          const bMid = bStart + bestK;
+
+
+          /*
+           * Push right first so left is processed first.
+           */
+          stack[sp++] = aMid;
+          stack[sp++] = aEnd;
+          stack[sp++] = bMid;
+          stack[sp++] = bEnd;
+
+          stack[sp++] = aStart;
+          stack[sp++] = aMid;
+          stack[sp++] = bStart;
+          stack[sp++] = bMid;
+
+          continue;
+        }
+
+
+        if (!matched)
+          continue;
+
+
+        /*
+         * Inline emitMatch().
+         */
+        const oStart = oi;
+
+        while (oi < origEnd && original[oi] !== match)
+          ++oi;
+
+        const mStart = mj;
+
+        while (mj < modEnd && modified[mj] !== match)
+          ++mj;
+
+        const deleteCount = oi - oStart;
+        const addCount = mj - mStart;
+
+
+        if (deleteCount && deleteCount === addCount) {
+          let equal = true;
+
+          for (let i = 0; i < deleteCount; ++i) {
+            if (original[oStart + i] !== modified[mStart + i]) {
+              equal = false;
+              break;
+            }
+          }
+
+          if (equal) {
+            ops.push(
+              [curIndex, deleteCount, []],
+              [curIndex, 0, denseCopy(modified, mStart, mj)]
+            );
+
+            curIndex += addCount;
+
+            ++oi;
+            ++mj;
+            ++curIndex;
+
+            continue;
+          }
+        }
+
+
+        if (deleteCount || addCount) {
+          ops.push([
+            curIndex,
+            deleteCount,
+            denseCopy(modified, mStart, mj),
+          ]);
+
+          curIndex += addCount;
+        }
+
+        ++oi;
+        ++mj;
+        ++curIndex;
       }
 
-      // 5) Skip over the matching element itself
-      i++;
-      j++;
-      k++;
-      curIndex++;
-    }
 
-    // 6) Handle any trailing deletions and insertions as a single operation
-    const trailingDelete = orig.length - i;
-    const trailingAdd = mod.slice(j);
-    if (trailingDelete > 0 || trailingAdd.length > 0) {
-      // Check for trailing move
-      const trailingDeleted = orig.slice(i);
-      let isMove = false;
-      if (trailingDelete > 0 && trailingDelete === trailingAdd.length) {
-        isMove = trailingDeleted.every((x, idx) => x === trailingAdd[idx]);
+      /*
+       * Trailing unmatched region.
+       */
+      const trailingDelete = origEnd - oi;
+      const trailingAddCount = modEnd - mj;
+
+      if (!trailingDelete && !trailingAddCount)
+        return ops;
+
+
+      /*
+       * Preserve slice() here because the original implementation intentionally
+       * preserves sparse-array holes for this particular trailing operation.
+       */
+      const trailingAdd = modified.slice(mj, modEnd);
+
+
+      /*
+       * Preserve the original Array.prototype.every()-compatible sparse behavior.
+       */
+      if (
+        trailingDelete &&
+        trailingDelete === trailingAddCount
+      ) {
+        let isMove = true;
+
+        for (let i = 0; i < trailingDelete; ++i) {
+          if (
+            (oi + i) in original &&
+            original[oi + i] !== trailingAdd[i]
+          ) {
+            isMove = false;
+            break;
+          }
+        }
+
         if (isMove) {
-          ops[opCount++] = [curIndex, trailingDelete, []];
-          ops[opCount++] = [curIndex, 0, trailingAdd];
+          ops.push(
+            [curIndex, trailingDelete, []],
+            [curIndex, 0, trailingAdd]
+          );
+
+          return ops;
         }
       }
-      if (!isMove) {
-        ops[opCount++] = [curIndex, trailingDelete, trailingAdd];
-      }
+
+
+      ops.push([
+        curIndex,
+        trailingDelete,
+        trailingAdd,
+      ]);
+
+      return ops;
     }
 
-    // 7) Truncate ops array to actual size
-    ops.length = opCount;
 
-    return ops;
-  }
-  // class listPlaceholder {
-  //   constructor(len){
-  //     this.length = len;
-  //   }
-  // }
+    return diffSplices;
+  })();
 
   
 
@@ -6905,7 +8049,18 @@
     // let pr77 = Promise.resolve();
     
 
+    // YouTube only removes the obsolete components from these Maps when a bound property is changed.
+    const releaseObsoleteComponents = (componentsMaps) => {
+      for (const containerId in componentsMaps) {
+        const components = componentsMaps[containerId];
+        for (const component of components.keys()) {
+          if (!component.parentNode) components.delete(component);
+        }
+      }
+    };
+
     const flushRenderStamperComponentBindings_ = function () {
+      if (FIX_OBSERVED_COMPONENTS_LEAKAGE) releaseObsoleteComponents(this.componentsWithPropertyObservers_); // before the new components are added
       if (!this.__qsd477__ || !this.deferredBindingTasks_) return this.flushRenderStamperComponentBindings7409_();
 
       if (this.deferredBindingTasks_.length >= 0) {
@@ -6983,7 +8138,11 @@
           excuted = false;
           return;
         }
-        task.fn(task);
+        try {
+          task.fn(task);
+        } catch (e) {
+          reportError_(e); // the queue must go on, otherwise nothing can be stamped later
+        }
         const t1 = nativeNow();
         if(t1 - t0 > 10){
           t0 = 0;
@@ -7065,7 +8224,7 @@
     // let pr88 = Promise.resolve();
     const uA4 = function (t, P) {
       for (let y in t)
-        if (t.hasOwnProperty(y) && P[y])
+        if (objectHasOwn(t, y) && P[y])
           return y;
       return null
     }
@@ -7204,7 +8363,7 @@
       const useMicroTaskQueue2 = evaluteUseMicroTaskQueue(ax, containerId, hostIs, this, this.hostElement);
 
       const container = this.getStampContainer7409_(containerId);
-      const pChildren = (container instanceof Node && container.isConnected) ? [...container.children] : [];
+      const pChildren = (MEMORY_RELEASE_NF00 && container instanceof Node && container.isConnected) ? [...container.children] : null;
       renderPathMake(pChildren)
 
       containerMapping.set(container, 
@@ -7264,7 +8423,7 @@
       useMicroTaskQueue2 ? addTask2(f) : f();
       executeTasks();
 
-      Promise.resolve(pChildren).then(pChildren => {
+      pChildren && Promise.resolve(pChildren).then(pChildren => {
         for (const node of pChildren) {
           if (node.isConnected === false) {
             _removedElements.addNode(node); // rn54006
@@ -7288,7 +8447,7 @@
 
       // trigger in rendererStamperApplyChangeRecord_
 
-      if (typeof indexSplicesObj === 'object' && indexSplicesObj.indexSplices instanceof Array) {
+      if (((indexSplicesObj || 0).indexSplices || 0).length > 0 && indexSplicesObj.indexSplices instanceof Array) {
       } else {
         return this.stampDomArraySplices7409_(stampKey, containerId, indexSplicesObj);
       }
@@ -7360,12 +8519,12 @@
       const gid = this[`__$$stampSID$$#${containerId}__`];
       let fq = 0;
       const f = (() => {
-        if(fq) return;
+        if (fq) return;
         fq = 1;
         if (gid !== this[`__$$stampSID$$#${containerId}__`]) { return; }
         if (this[`__$$stampSFn$$#${containerId}__`]) this[`__$$stampSFn$$#${containerId}__`]();
         const container = this.getStampContainer7409_(containerId);
-        if(!container) return;
+        if (!container) return;
 
         // console.log(388 , kRef(this[`__$$stampSpliceObj$$#${containerId}__`]))
 
@@ -7392,11 +8551,11 @@
 
         });
 
-        const oldDomKeys = Array.prototype.map.call((container.__domApi || container).children, node=>node[s52]);
+        const oldDomKeys = reflectApply(Array.prototype.map, (container.__domApi || container).children, [node => node[s52]]);
 
         // console.log(currentObjKeys, oldDomKeys, diffSplices(oldDomKeys, currentObjKeys));
 
-        const splices =  diffSplices(oldDomKeys, currentObjKeys);
+        const splices = diffSplices(oldDomKeys, currentObjKeys);
 
         // let myObject = object;
         let indexSplicesObj_ = {
@@ -7420,7 +8579,7 @@
 
 
         this.__lat457__ = this.__lat457__ || new Set();
-        if(!container[wk]) container[wk] = mWeakRef(container);
+        if (!container[wk]) container[wk] = mWeakRef(container);
         this.__lat457__.add(container[wk]);
         fixContainerApi(container);
 
@@ -7437,7 +8596,7 @@
         stampKey = indexSplicesObj_ = null;
         fixContainerApi(container);
         // this.deferredBindingTasks_ = q;
-        if(e_ && e_.message !== 'e5bd8d2f') throw e_;
+        if (e_ && e_.message !== 'e5bd8d2f') throw e_;
         if (!e_) {
           // container.setAttribute('ytx-flushing', '0');
         }
@@ -7454,7 +8613,7 @@
 
     }
 
-  
+
 
     const stampDomArrayWB_ = function (objWr, containerId, xxx_, renderJob0, dt0a) {
       const dt0 = dt0a[0];
@@ -7470,7 +8629,7 @@
       const bStableList = obj[`__stampDomArrayArgs_bStableList__#${containerId}__`];
       const renderJob1 = obj.renderJobsMap_[containerId]
       // console.log(3188, dt0, dt1, renderJob0, renderJob1)
-      obj[`__quu477#${containerId}__`] = [renderJob0,  (dt1 - dt0 >= 1), renderJob1];
+      obj[`__quu477#${containerId}__`] = [renderJob0, (dt1 - dt0 >= 1), renderJob1];
       let e_, r;
       try {
         r = obj.stampDomArray_(dataList, containerId, typeOrConfig, bReuse, bEventCb, bStableList);
@@ -7482,7 +8641,7 @@
       return r;
     };
 
-    
+
 
     stampDomArray_.bind = function (obj, ...args) {
       let [dataList, containerId, typeOrConfig, bReuse, bEventCb, bStableList] = args;
@@ -7493,7 +8652,7 @@
       obj[`__stampDomArrayArgs_bReuse__#${containerId}__`] = bReuse;
       obj[`__stampDomArrayArgs_bEventCb__#${containerId}__`] = bEventCb;
       obj[`__stampDomArrayArgs_bStableList__#${containerId}__`] = bStableList;
-       const xxx = obj[`__stampDomArrayArgs_xxx__#${containerId}__`] = `${Math.random()}_${Date.now()}`;
+      const xxx = obj[`__stampDomArrayArgs_xxx__#${containerId}__`] = `${Math.random()}_${Date.now()}`;
 
 
       const renderJob = obj.renderJobsMap_[containerId];
@@ -7503,17 +8662,17 @@
       return stampDomArrayWB_.bind(null, obj[wk], containerId, xxx, renderJob, dt0a);
     };
 
-    
+
     const stampDomArraySplicesWB_ = function (objWr, stampKey, containerId, indexSplicesObj, renderJob0, dt0a) {
       const dt0 = dt0a[0];
       const dt1 = Date.now();
       const obj = kRef(objWr);
       if (!obj) return;
       const renderJob1 = obj.renderJobsMap_[containerId];
-      obj[`__quu477#${containerId}__`] = [renderJob0,  (dt1 - dt0 >= 1), renderJob1];
+      obj[`__quu477#${containerId}__`] = [renderJob0, (dt1 - dt0 >= 1), renderJob1];
       let e_, r;
       try {
-        r = obj.stampDomArraySplices_( stampKey, containerId, indexSplicesObj);
+        r = obj.stampDomArraySplices_(stampKey, containerId, indexSplicesObj);
       } catch (e) {
         e_ = e;
       }
@@ -7522,7 +8681,7 @@
       return r;
     };
 
-    
+
 
     stampDomArraySplices_.bind = function (obj, ...args) {
       let [stampKey, containerId, indexSplicesObj] = args;
@@ -7552,700 +8711,7 @@
       }
     }
 
-    return { getStampContainer_, createComponent_, deferRenderStamperBinding_, flushRenderStamperComponentBindings_, stampDomArray_, stampDomArraySplices_ , flushRenderStamperComponentBindings7419_};
-
-  }
-
-  const setupDiscreteTasks = (h, rb) => {
-
-    if (typeof h.onYtRendererstamperFinished === 'function' && !(h.onYtRendererstamperFinished.km34)) {
-      const f = h.onYtRendererstamperFinished;
-      const g = ump3.get(f) || function () {
-        if (this.updateChildVisibilityProperties && !this.markDirty) {
-          return f.apply(this, arguments);
-        }
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onYtRendererstamperFinished = g;
-
-    }
-
-    if (typeof h.onYtUpdateDescriptionAction === 'function' && !(h.onYtUpdateDescriptionAction.km34)) {
-      const f = h.onYtUpdateDescriptionAction;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onYtUpdateDescriptionAction = g;
-
-    }
-
-    if (typeof h.handleUpdateDescriptionAction === 'function' && !(h.handleUpdateDescriptionAction.km34)) {
-      const f = h.handleUpdateDescriptionAction;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.handleUpdateDescriptionAction = g;
-
-    }
-
-    if (typeof h.handleUpdateLiveChatPollAction === 'function' && !(h.handleUpdateLiveChatPollAction.km34)) {
-      const f = h.handleUpdateLiveChatPollAction;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.handleUpdateLiveChatPollAction = g;
-
-    }
-
-    if (typeof h.onTextChanged === 'function' && !(h.onTextChanged.km34)) {
-      const f = h.onTextChanged;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onTextChanged = g;
-
-    }
-
-    if (typeof h.onVideoDataChange === 'function' && !(h.onVideoDataChange.km34)) {
-      const f = h.onVideoDataChange;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onVideoDataChange = g;
-
-    }
-
-    if (typeof h.onVideoDataChange_ === 'function' && !(h.onVideoDataChange_.km34)) {
-      const f = h.onVideoDataChange_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onVideoDataChange_ = g;
-
-    } 
-
-    if (typeof h.addTooltips_ === 'function' && !(h.addTooltips_.km34)) {
-
-      const f = h.addTooltips_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.addTooltips_ = g;
-
-    }
-
-    if (typeof h.updateRenderedElements === 'function' && !(h.updateRenderedElements.km34)) {
-
-      const f = h.updateRenderedElements;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.updateRenderedElements = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 2) && typeof h.loadPage_ === 'function' && !(h.loadPage_.km34)) {
-      const f = h.loadPage_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.loadPage_ = g;
-
-    }
-    // updatePageData_ : possible conflict with Omit ShadyDOM
-    if ((WEAK_REF_BINDING_CONTROL & 2) && typeof h.updatePageData_ === 'function' && !(h.updatePageData_.km34)) {
-      const f = h.updatePageData_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.updatePageData_ = g;
-
-    }
-
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onFocus_ === 'function' && !(h.onFocus_.km34)) {
-
-      const f = h.onFocus_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onFocus_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onBlur_ === 'function' && !(h.onBlur_.km34)) {
-
-      const f = h.onBlur_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onBlur_ = g;
-
-    }
-
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.buttonClassChanged_ === 'function' && !(h.buttonClassChanged_.km34)) {
-
-      const f = h.buttonClassChanged_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.buttonClassChanged_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.buttonIconChanged_ === 'function' && !(h.buttonIconChanged_.km34)) {
-
-      const f = h.buttonIconChanged_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.buttonIconChanged_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.dataChangedInBehavior_ === 'function' && !(h.dataChangedInBehavior_.km34)) {
-
-      const f = h.dataChangedInBehavior_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.dataChangedInBehavior_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.continuationsChanged_ === 'function' && !(h.continuationsChanged_.km34)) {
-
-      const f = h.continuationsChanged_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.continuationsChanged_ = g;
-
-    }
-
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.forceChatPoll_ === 'function' && !(h.forceChatPoll_.km34)) {
-
-      const f = h.forceChatPoll_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.forceChatPoll_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onEndpointClick_ === 'function' && !(h.onEndpointClick_.km34)) {
-
-      const f = h.onEndpointClick_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onEndpointClick_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onEndpointTap_ === 'function' && !(h.onEndpointTap_.km34)) {
-
-      const f = h.onEndpointTap_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onEndpointTap_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.handleClick_ === 'function' && !(h.handleClick_.km34)) {
-
-      const f = h.handleClick_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.handleClick_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onReadyStateChange_ === 'function' && !(h.onReadyStateChange_.km34)) {
-
-      const f = h.onReadyStateChange_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onReadyStateChange_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onReadyStateChangeEntryPoint_ === 'function' && !(h.onReadyStateChangeEntryPoint_.km34)) {
-
-      const f = h.onReadyStateChangeEntryPoint_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onReadyStateChangeEntryPoint_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.readyStateChangeHandler_ === 'function' && !(h.readyStateChangeHandler_.km34)) {
-
-      const f = h.readyStateChangeHandler_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.readyStateChangeHandler_ = g;
-
-    }
-
-    if (typeof h.xmlHttpHandler_ === 'function' && !(h.xmlHttpHandler_.km34)) {
-
-      const f = h.xmlHttpHandler_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.xmlHttpHandler_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.executeCallbacks_ === 'function' && !(h.executeCallbacks_.km34)) {
-
-      const f = h.executeCallbacks_; // overloaded
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.executeCallbacks_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.handleInvalidationData_ === 'function' && !(h.handleInvalidationData_.km34)) {
-
-      const f = h.handleInvalidationData_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.handleInvalidationData_ = g;
-
-    }
-
-    if (typeof h.onInput_ === 'function' && !(h.onInput_.km34)) {
-
-      const f = h.onInput_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onInput_ = g;
-
-    }
-    if (typeof h.trigger_ === 'function' && !(h.trigger_.km34)) {
-
-      const f = h.trigger_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.trigger_ = g;
-
-    }
-
-    if (typeof h.requestData_ === 'function' && !(h.requestData_.km34)) {
-
-      const f = h.requestData_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.requestData_ = g;
-
-    }
-
-    if (typeof h.onLoadReloadContinuation_ === 'function' && !(h.onLoadReloadContinuation_.km34)) {
-
-      const f = h.onLoadReloadContinuation_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onLoadReloadContinuation_ = g;
-
-    }
-
-    if (typeof h.onLoadIncrementalContinuation_ === 'function' && !(h.onLoadIncrementalContinuation_.km34)) {
-
-      const f = h.onLoadIncrementalContinuation_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onLoadIncrementalContinuation_ = g;
-
-    }
-
-    if (typeof h.onLoadSeekContinuation_ === 'function' && !(h.onLoadSeekContinuation_.km34)) {
-
-      const f = h.onLoadSeekContinuation_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onLoadSeekContinuation_ = g;
-
-    }
-    if (typeof h.onLoadReplayContinuation_ === 'function' && !(h.onLoadReplayContinuation_.km34)) {
-
-      const f = h.onLoadReplayContinuation_;
-      const g = ump3.get(f) || function (a, b) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onLoadReplayContinuation_ = g;
-
-    }
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.onNavigate_ === 'function' && !(h.onNavigate_.km34)) {
-
-      const f = h.onNavigate_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onNavigate_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.ytRendererBehaviorDataObserver_ === 'function' && !(h.ytRendererBehaviorDataObserver_.km34)) {
-
-      const f = h.ytRendererBehaviorDataObserver_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.ytRendererBehaviorDataObserver_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.ytRendererBehaviorTargetIdObserver_ === 'function' && !(h.ytRendererBehaviorTargetIdObserver_.km34)) {
-
-      const f = h.ytRendererBehaviorTargetIdObserver_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.ytRendererBehaviorTargetIdObserver_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.unregisterRenderer_ === 'function' && !(h.unregisterRenderer_.km34)) {
-
-      const f = h.unregisterRenderer_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.unregisterRenderer_ = g;
-
-    }
-
-    if ((WEAK_REF_BINDING_CONTROL & 1) && typeof h.textChanged_ === 'function' && !(h.textChanged_.km34)) {
-
-      const f = h.textChanged_;
-      const g = ump3.get(f) || function (a) {
-        if (void 0 !== this.isAttached) {
-          const hostElement = this.hostElement;
-          if (!(hostElement instanceof Node) || hostElement.nodeName === 'NOSCRIPT') {
-            return;
-          }
-        }
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.textChanged_ = g;
-
-    }
-
-
-
-    /**
-     *
-     * Neglect following
-     *
-     * h.onYtAction_
-     * h.startLoadingWatch [ buggy for yt-player-updated ]
-     * h.deferRenderStamperBinding_
-     *
-     * h.stampDomArray_
-     * h.stampDomArraySplices_
-     *
-     */
-
-
-    // RP.prototype.searchChanged_ = RP.prototype.searchChanged_;
-    // RP.prototype.skinToneChanged_ = RP.prototype.skinToneChanged_;
-    // RP.prototype.onEmojiHover_ = RP.prototype.onEmojiHover_;
-    // RP.prototype.onSelectCategory_ = RP.prototype.onSelectCategory_;
-    // RP.prototype.onShowEmojiVariantSelector = RP.prototype.onShowEmojiVariantSelector;
-    // RP.prototype.updateCategoriesAndPlaceholder_ = RP.prototype.updateCategoriesAndPlaceholder_;
-
-    if (typeof h.searchChanged_ === 'function' && !(h.searchChanged_.km34)) {
-
-      const f = h.searchChanged_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.searchChanged_ = g;
-
-    }
-
-    if (typeof h.skinToneChanged_ === 'function' && !(h.skinToneChanged_.km34)) {
-
-      const f = h.skinToneChanged_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.skinToneChanged_ = g;
-
-    }
-
-    if (typeof h.onEmojiHover_ === 'function' && !(h.onEmojiHover_.km34)) {
-
-      const f = h.onEmojiHover_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onEmojiHover_ = g;
-
-    }
-
-    if (typeof h.onSelectCategory_ === 'function' && !(h.onSelectCategory_.km34)) {
-
-      const f = h.onSelectCategory_;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onSelectCategory_ = g;
-
-    }
-
-    if (typeof h.onShowEmojiVariantSelector === 'function' && !(h.onShowEmojiVariantSelector.km34)) {
-
-      const f = h.onShowEmojiVariantSelector;
-      const g = ump3.get(f) || function (a) {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onShowEmojiVariantSelector = g;
-
-    }
-
-    if (typeof h.updateCategoriesAndPlaceholder_ === 'function' && !(h.updateCategoriesAndPlaceholder_.km34)) {
-
-      const f = h.updateCategoriesAndPlaceholder_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.updateCategoriesAndPlaceholder_ = g;
-
-    }
-
-    if (typeof h.watchPageActiveChanged_ === 'function' && !(h.watchPageActiveChanged_.km34)) {
-
-      const f = h.watchPageActiveChanged_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.watchPageActiveChanged_ = g;
-
-    }
-
-    if (typeof h.activate_ === 'function' && !(h.activate_.km34)) {
-
-      const f = h.activate_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.activate_ = g;
-
-    }
-    if (typeof h.onYtPlaylistDataUpdated_ === 'function' && !(h.onYtPlaylistDataUpdated_.km34)) {
-
-      const f = h.onYtPlaylistDataUpdated_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onYtPlaylistDataUpdated_ = g;
-
-    }
-
-
-
-    /**
-     *
-     * Neglect following
-     *
-     * h.rendererStamperObserver_
-     * h.rendererStamperApplyChangeRecord_
-     * h.flushRenderStamperComponentBindings_
-     * h.forwardRendererStamperChanges_
-     *
-     */
-
-    if (typeof h.tryRenderChunk_ === 'function' && !(h.tryRenderChunk_.km34)) {
-
-      const f = h.tryRenderChunk_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.tryRenderChunk_ = g;
-
-    }
-
-
-    if (typeof h.renderChunk_ === 'function' && !(h.renderChunk_.km34)) {
-
-      const f = h.renderChunk_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.renderChunk_ = g;
-
-    }
-
-    if (typeof h.deepLazyListObserver_ === 'function' && !(h.deepLazyListObserver_.km34)) {
-
-      const f = h.deepLazyListObserver_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.deepLazyListObserver_ = g;
-
-    }
-
-    if (typeof h.onItemsUpdated_ === 'function' && !(h.onItemsUpdated_.km34)) {
-
-      const f = h.onItemsUpdated_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.onItemsUpdated_ = g;
-
-    }
-
-    if (typeof h.requestRenderChunk_ === 'function' && !(h.requestRenderChunk_.km34)) {
-
-      const f = h.requestRenderChunk_;
-      const g = ump3.get(f) || function () {
-        Promise.resolve().then(() => f.apply(this, arguments)).catch(console.log);
-      }
-      ump3.set(f, g);
-      g.km34 = 1;
-      h.requestRenderChunk_ = g;
-
-    }
-
-    /**
-     *
-     * Neglect following
-     *
-     * h.dataChanged_ [ buggy for page swtiching ]
-     *
-     * h.updateChangeRecord_ [ see https://github.com/cyfung1031/userscript-supports/issues/20 ]
-     *
-     * h.cancelPendingTasks_
-     * h.fillRange_
-     * h.addTextNodes_
-     * h.updateText_
-     * h.stampTypeChanged_
-     *
-     */
-
+    return { getStampContainer_, createComponent_, deferRenderStamperBinding_, flushRenderStamperComponentBindings_, stampDomArray_, stampDomArraySplices_, flushRenderStamperComponentBindings7419_ };
 
   }
 
@@ -8259,7 +8725,7 @@
     nativeHTMLElement.prototype.connectedCallback79 = nativeHTMLElement.prototype.connectedCallback;
     nativeHTMLElement.prototype.connectedCallback = function () {
       let r;
-      if (this.connectedCallback79) r = this.connectedCallback79.apply(this, arguments);
+      if (this.connectedCallback79) r = reflectApply(this.connectedCallback79, this, arguments);
       return r;
     }
   }
@@ -8267,7 +8733,7 @@
 
   let stampDomArrayFnStore = null;
   const setupMap = new WeakSet();
-  
+
   const setupYtComponent = (cnt) => {
     const cProto = Reflect.getPrototypeOf(cnt || 0) || 0;
     if (!cProto || setupMap.has(cProto)) return;
@@ -8306,10 +8772,10 @@
           && cProto.deferRenderStamperBinding_ === cnt.deferRenderStamperBinding_
         if (!b) {
           console.warn("YouTube Coding Changed. createStampDomFns_() is not applied")
-        } else if(!cProto.createComponent7409_ && !cProto.deferRenderStamperBinding7409_ && !cProto.flushRenderStamperComponentBindings7409_) {
-          
-          if(!stampDomArrayFnStore) stampDomArrayFnStore = createStampDomFnsC_();
-          const {getStampContainer_, createComponent_, deferRenderStamperBinding_, flushRenderStamperComponentBindings_, stampDomArray_, stampDomArraySplices_, flushRenderStamperComponentBindings7419_} = stampDomArrayFnStore;
+        } else if (!cProto.createComponent7409_ && !cProto.deferRenderStamperBinding7409_ && !cProto.flushRenderStamperComponentBindings7409_) {
+
+          if (!stampDomArrayFnStore) stampDomArrayFnStore = createStampDomFnsC_();
+          const { getStampContainer_, createComponent_, deferRenderStamperBinding_, flushRenderStamperComponentBindings_, stampDomArray_, stampDomArraySplices_, flushRenderStamperComponentBindings7419_ } = stampDomArrayFnStore;
 
           cProto.getStampContainer7409_ = cProto.getStampContainer_;
           cProto.createComponent7409_ = cProto.createComponent_;
@@ -8326,13 +8792,13 @@
           cProto.stampDomArraySplices_ = stampDomArraySplices_;
           cProto.flushRenderStamperComponentBindings7419_ = flushRenderStamperComponentBindings7419_;
 
-          
-          
+
+
         }
       }
 
 
-      
+
 
 
       // if(false && cProto._runEffectsForTemplate && !cProto._runEffectsForTemplate6344) {
@@ -8356,7 +8822,7 @@
 
   (FIX_stampDomArray) && Object.defineProperty(Object.prototype, 'connectedCallback', {
     get() {
-      
+
       const f = this[keyStConnectedCallback];
       if (this.is) {
         setupYtComponent(this);
@@ -8380,18 +8846,27 @@
   }
 
   if (FIX_fix_requestIdleCallback_timing && !window.requestIdleCallback471 && typeof window.requestIdleCallback === 'function') {
+    const waitingIds = new Set(); // fired by the browser but still waiting for pLoad
     const requestIdleCallback471 = window.requestIdleCallback471 = window.requestIdleCallback;
     // [VN fork] once the page has loaded the callback runs straight away, so the IdleDeadline it
-    // receives is still live. Upstream always awaited pLoad first, which handed every callback an
-    // already-expired deadline whose timeRemaining() reads ~0. `this` is captured instead of
-    // `(this || window)`, which threw whenever requestIdleCallback was called on another object.
+    // receives is still live. Upstream always awaits pLoad first, which hands every callback an
+    // already-expired deadline whose timeRemaining() reads ~0.
     let pLoadDone = false;
     pLoad.then(() => { pLoadDone = true; });
     window.requestIdleCallback = function (f, ...args) {
-      return requestIdleCallback471.call(this || window, function (...cbArgs) {
-        if (pLoadDone) return f.call(this, ...cbArgs);
-        return pLoad.then(() => f.call(this, ...cbArgs));
-      }, ...args);
+      const id = reflectApply(requestIdleCallback471, this || window, [function (...cbArgs) {
+        if (pLoadDone) return reflectApply(f, this, cbArgs);
+        waitingIds.add(id);
+        return pLoad.then(() => {
+          if (waitingIds.delete(id)) reflectApply(f, this, cbArgs); // else: cancelled
+        });
+      }, ...args]);
+      return id;
+    }
+    const cancelIdleCallback_ = window.cancelIdleCallback;
+    window.cancelIdleCallback = function (id) {
+      waitingIds.delete(id);
+      return reflectApply(cancelIdleCallback_, this || window, arguments);
     }
   }
 
@@ -8570,17 +9045,11 @@
       return function (text, reviver) {
         const onerror = window.onerror;
         window.onerror = null;
-        let r;
         try {
-          r = parse(...arguments);
-        } catch (e) {
-          r = e;
+          return parse(...arguments);
+        } finally {
+          window.onerror = onerror;
         }
-        window.onerror = onerror;
-        if (r instanceof Error) {
-          throw r;
-        }
-        return r;
       }
 
     })(JSON.parse);
@@ -8611,61 +9080,181 @@
     isMainWindow = window.document === window.top.document
   } catch (e) { }
 
+  if (FIX_CHAT_FRAME_LEAKAGE && !isMainWindow) {
+    // BotGuard stores one object per page as window.top["havuokmhhs-<EVENT_ID>"] and never deletes it.
+    // The object made by the chat frame retains the entire chat page after the frame is removed or navigated.
+    window.addEventListener('pagehide', (evt) => {
+      if (evt.persisted) return;
+      try {
+        const top = window.top;
+        for (const key of Object.keys(top)) {
+          if (key.startsWith('havuokmhhs-') && top[key] instanceof Object) delete top[key]; // `Object` of this frame; not the one made by the main page
+        }
+      } catch (e) { }
+    });
+  }
+
   let NO_PRELOAD_GENERATE_204_BYPASS = NO_PRELOAD_GENERATE_204 ? false : true;
   let headLinkCollection = null;
 
 
-  // const assertor = (f) => f() || console.assert(false, `${f}`);
+  const assertor = (f) => f() || console.assert(false, `${f}`);
 
-  const fnIntegrity_oldv1 = (f, d) => {
-    if (!f || typeof f !== 'function') {
-      console.warn('f is not a function', f);
-      return;
-    }
-    let p = `${f}`, s = 0, j = -1, w = 0;
-    for (let i = 0, l = p.length; i < l; i++) {
-      const t = p[i];
-      if (((t >= 'a' && t <= 'z') || (t >= 'A' && t <= 'Z'))) {
-        if (j < i - 1) w++;
-        j = i;
-      } else {
-        s++;
-      }
-    }
-    let itz = `${f.length}.${s}.${w}`;
-    if (!d) {
-      return itz;
-    } else {
-      return itz === d;
-    }
+  // The YouTube engine which the signatures in this script were last checked with. Update it together with the signatures.
+  const YT_ENGINE_CHECKED = {
+    date: '2026.12.30',
+    scheduler: 'https://www.youtube.com/s/desktop/10f48ce7/jsbin/scheduler.vflset/scheduler.js',
+    player: 'https://www.youtube.com/s/player/e03ac44d/player_es6_tcl.vflset/en_US/base.js',
+    // `am` and `rs` differ between users
+    main: 'https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.base_module_set.en_US.7y4BxdKEazE.2021.O/am=AAAAAACAABAADABo/d=1/br=1/rs=AGKMywHzjZM0N-i6At1UDZ8U58fYJp50Vw/m=base',
+    chat: 'https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.live_chat_base.en_US.jJWrFIIlVUQ.2021.O/am=AAAAAAAAAAAgBgAg/d=0/br=1/rs=AGKMywFiLj8MSbMg674BCMjiXBrImudDVg'
   };
 
+  const ytEngineVersions = () => {
+    const current = [];
+    for (const { src } of document.scripts) {
+      if (src.includes('/scheduler.js') || src.includes('/s/player/') || src.includes('ytmainappweb.')) current.push(src);
+    }
+    const checked = [YT_ENGINE_CHECKED.scheduler, ...(isChatRoomURL ? [YT_ENGINE_CHECKED.chat] : [YT_ENGINE_CHECKED.player, YT_ENGINE_CHECKED.main])];
+    return `\nlast checked (${YT_ENGINE_CHECKED.date}):\n  ${checked.join('\n  ')}\ncurrent:\n  ${current.join('\n  ') || 'unknown'}\n`;
+  };
+
+  /** Tell what is changed in YouTube's coding. `args` are the related objects for inspection. */
+  const reportYtEngine = (message, ...args) => {
+    console.warn(`[yt-js-engine-tamer] [signature] YouTube engine is changed. ${message}${ytEngineVersions()}`, ...args);
+  };
+
+  /**
+   * Signature = `${params}.${symbols}.${words}`
+   * Line wraps inserted by YouTube's compiler and the name in method shorthand (`foo_(a){}` vs `function(a){}`) are not counted.
+   * See YT_ENGINE_CHECKED for the YouTube engine which the signatures were last checked with.
+   * @param {Function} f
+   * @param {string} [d] expected signature(s), separated by `|`
+   */
   const fnIntegrity = (f, d) => {
     if (!f || typeof f !== 'function') {
-      console.warn('f is not a function', f);
+      console.warn('f is not a function', f, d ? `expected signature = ${d}` : '');
       return;
     }
-    let p = `${f}`, s = 0, j = -1, w = 0, q = ' ';
-    for (let i = 0, l = p.length; i < l; i++) {
-      const t = p[i];
-      if (((t >= 'a' && t <= 'z') || (t >= 'A' && t <= 'Z'))) {
-        if (j < i - 1) {
+    const p = `${f}`, l = p.length;
+    let s = 0, w = 0, i = 0, q = 0, c = 0;
+    let inWord = true; // the leading word (`function` or method name) is not counted
+    // skip the name in method shorthand
+    while (i < l && ((c = p.charCodeAt(i)) === 95 /* _ */ || c === 36 /* $ */ || (c >= 48 && c <= 57) || ((c | 32) >= 97 && (c | 32) <= 122))) i++;
+    if (c !== 40 /* ( */) i = 0;
+    for (; i < l; i++) {
+      c = p.charCodeAt(i);
+      if (c === 10 || c === 13) continue; // line wrap
+      if ((c | 32) >= 97 && (c | 32) <= 122) { // a-z A-Z
+        if (!inWord) {
           w++;
-          if (q === '$') s--;
+          if (q === 36 /* $ */) s--;
+          inWord = true;
         }
-        j = i;
       } else {
         s++;
+        inWord = false;
       }
-      q = t;
+      q = c;
     }
-    let itz = `${f.length}.${s}.${w}`;
-    if (!d) {
-      return itz;
-    } else {
-      return itz === d;
-    }
+    const itz = `${f.length}.${s}.${w}`;
+    return d ? d.split('|').includes(itz) : itz;
   };
+
+  // tag -> { method: [name of the saved original, accepted signature(s) separated by `|`] }
+  const YT_ENGINE_METHODS = {
+    'ytd-app,yt-live-chat-app': {
+      created: ['created56', '0.21.12|0.30.19'],
+      onYtAction_: ['onYtAction57_', '1.10.6'],
+    },
+    'ytd-masthead': {
+      getStampContainer_: ['getStampContainer7409_', '1.28.10'],
+      createComponent_: ['createComponent7409_', '3.165.91'],
+      deferRenderStamperBinding_: ['deferRenderStamperBinding7409_', '4.21.15'],
+      flushRenderStamperComponentBindings_: ['flushRenderStamperComponentBindings7409_', '0.104.64'],
+      stampDomArray_: ['stampDomArray7409_', '6.388.236'],
+      stampDomArraySplices_: ['stampDomArraySplices7409_', '3.392.244'],
+    },
+    'yt-icon': {
+      handlePropertyChange: ['handlePropertyChange671', '0.187.126|0.150.103'],
+      determineIconSet: ['determineIconSet671', '4.77.47|4.58.35'],
+      switchToYtSysIconset: ['switchToYtSysIconset671', '4.245.139|4.216.114'],
+      useYtSysIconsetForMissingIcons: ['useYtSysIconsetForMissingIcons671', '4.88.49|4.65.35'],
+      renderIcon: ['renderIcon671', '2.299.195|2.276.178'],
+    },
+    'dom-if': {
+      __createAndInsertInstance: ['__createAndInsertInstance239', '1.96.46'],
+      __teardownInstance: ['__teardownInstance239', '0.72.41'],
+      __ensureTemplate: ['__ensureTemplate847', '0.87.40'],
+    },
+    'yt-formatted-string': {
+      setNodeStyle_: ['setNodeStyle17_', '2.207.112'],
+    },
+    'ytd-video-primary-info-renderer': {
+      fetchUpdatedMetadata: ['fetchUpdatedMetadata717', '1.45.21'],
+      scheduleInitialUpdatedMetadataRequest: ['scheduleInitialUpdatedMetadataRequest717', '0.44.25'],
+    },
+    'ytd-popup-container': {
+      handleOpenPopupAction: ['handleOpenPopupAction3868', '3.327.190'],
+    },
+  };
+
+  /**
+   * Tell in DevTools whether the hooks are applied and whether the hooked methods are changed by YouTube.
+   * Only the elements on the page are checked. The others are checked after the later page navigations.
+   */
+  const checkYtEngine = () => {
+    const pending = new Set(Object.keys(YT_ENGINE_METHODS));
+    let reported = false;
+    const check = () => {
+      const problems = [];
+      const functions = [];
+      let count = 0;
+      for (const tag of pending) {
+        const element = document.querySelector(tag);
+        const cProto = element && insp(element).constructor.prototype;
+        if (!cProto) continue;
+        pending.delete(tag);
+        const methods = YT_ENGINE_METHODS[tag];
+        for (const name in methods) {
+          const [saved, expected] = methods[name];
+          count++;
+          if (typeof cProto[name] !== 'function') {
+            problems.push(`${tag}.${name} is missing`);
+            continue;
+          }
+          const hooked = typeof cProto[saved] === 'function'; // false if the feature is disabled or not for this page
+          const f = hooked ? cProto[saved] : cProto[name];
+          if (!fnIntegrity(f, expected) && !`${f}`.includes('\n ')) { // indented = replaced by another userscript; YouTube's coding is minified
+            problems.push(`${tag}.${name} is changed${hooked ? '' : ' and not hooked'}; signature = ${fnIntegrity(f)}; expected = ${expected}`);
+            functions.push(f);
+          }
+        }
+      }
+      if (problems.length > 0) {
+        reportYtEngine(`${problems.length} of ${count} methods\n- ${problems.join('\n- ')}`, ...functions);
+      } else if (count > 0 && !reported) {
+        console.log(`[yt-js-engine-tamer] [signature] YouTube engine check - OK (${count} methods)${ytEngineVersions()}`);
+      }
+      if (count > 0) reported = true;
+      if (pending.size === 0) document.removeEventListener('yt-navigate-finish', checkLater, true);
+    };
+    let tid = 0;
+    const checkLater = () => {
+      if (tid) clearTimeout(tid);
+      tid = setTimeout(check, 8000);
+    };
+    if (!isChatRoomURL) document.addEventListener('yt-navigate-finish', checkLater, true);
+    checkLater();
+    setTimeout(() => {
+      // e.g. an adblocker scriptlet defines ytcfg.data_.EXPERIMENT_FLAGS before YouTube does -> scheduler.js: Uncaught TypeError ... 'web_emulated_idle_callback_delay'
+      if (!(win.ytglobal || 0).schedulerInstanceInstance_ && document.querySelector('script[src*="/scheduler.js"]')) {
+        console.warn('[yt-js-engine-tamer] YouTube scheduler is not created. scheduler.start fix is not applied. See the error of scheduler.js in the console.');
+      }
+    }, 8000);
+  };
+
+  promiseForCustomYtElementsReady.then(checkYtEngine);
 
   const getZqOu = (_yt_player) => {
 
@@ -8673,13 +9262,62 @@
 
     let arr = [];
 
-    for (const [k, v] of Object.entries(_yt_player)) {
+    const candidateKeys = [];
+
+    for (const k of Reflect.ownKeys(_yt_player)) {
+      const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
 
       const p = typeof v === 'function' ? v.prototype : 0;
+
+      if (p) {
+
+        let q = 0;
+
+        if (typeof p.start === 'function') q += 50;
+        if (typeof p.isActive === 'function') q += 50;
+        if (typeof p.stop === 'function') q += 50;
+
+        if (q < 150) continue;
+
+        if (typeof p.start === 'function' && p.start.length === 0) q += 20;
+        if (typeof p.isActive === 'function' && p.isActive.length === 1) q += 20;
+        if (typeof p.stop === 'function' && p.stop.length === 1) q += 20;
+
+        if (typeof p.isActive === 'function' && p.isActive.length < 1) q -= 20;
+        if (typeof p.stop === 'function' && p.stop.length < 1) q -= 20;
+
+        if (typeof p.isComplete === 'function') q -= 5;
+        if (typeof p.getStatus === 'function') q -= 5;
+        if (typeof p.getResponseHeader === 'function') q -= 5;
+        if (typeof p.getLastError === 'function') q -= 5;
+        if (typeof p.send === 'function') q -= 5;
+        if (typeof p.abort === 'function') q -= 5;
+        if (typeof p.sample === 'function') q -= 5;
+        if (typeof p.initialize === 'function') q -= 5;
+        if (typeof p.fail === 'function') q -= 5;
+        if (typeof p.getName === 'function') q -= 5;
+
+        candidateKeys.push({ key: k, score: q });
+
+      }
+
+    }
+
+    candidateKeys.sort((a, b) => b.score - a.score);
+
+    for(const candidate of candidateKeys){
+
+      const k = candidate.key;
+      const v = objectHasOwn(_yt_player, k) && _yt_player[k];
+
+      const p = typeof v === 'function' ? v.prototype : 0;
+
+      const pKeys = new Set(Reflect.ownKeys(p));
+      
       if (p
-        && typeof p.start === 'function' && p.start.length === 0 // Ou
-        && typeof p.isActive === 'function' && p.isActive.length === 0
-        && typeof p.stop === 'function' && p.stop.length === 0
+        && typeof p.start === 'function' && pKeys.has("start") && p.start.length === 0 // Ou
+        && typeof p.isActive === 'function' && pKeys.has("isActive") && p.isActive.length === 0
+        && typeof p.stop === 'function' && pKeys.has("stop") && p.stop.length === 0
         && !p.isComplete && !p.getStatus && !p.getResponseHeader && !p.getLastError
         && !p.send && !p.abort
         && !p.sample && !p.initialize && !p.fail && !p.getName
@@ -8690,15 +9328,20 @@
 
 
       }
-
+      
     }
 
+    // ZqOu
     if (arr.length === 0) {
 
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
+      console.error(`[yt-js-engine-tamer] (KeXt.001) Key does not exist. [${w}]`);
     } else {
 
-      console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
+      if (arr.length !== 1) {
+        console.error(`[yt-js-engine-tamer] (KeXt.001) multiple keys for [${w}]`, arr);
+      } else {
+        console.log(`[yt-js-engine-tamer] (KeXt.001) [${w}]`, arr);
+      }
       return arr[0];
     }
 
@@ -8710,14 +9353,63 @@
 
     let arr = [];
 
+    const candidateKeys = [];
 
-    for (const [k, v] of Object.entries(_yt_player)) {
+    for (const k of Reflect.ownKeys(_yt_player)) {
+      const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
 
       const p = typeof v === 'function' ? v.prototype : 0;
+
+      if (p) {
+
+        let q = 0;
+
+        if (typeof p.start === 'function') q += 50;
+        if (typeof p.isActive === 'function') q += 50;
+        if (typeof p.stop === 'function') q += 50;
+
+        if (q < 150) continue;
+
+        if (typeof p.start === 'function' && p.start.length === 1) q += 20;
+        if (typeof p.isActive === 'function' && p.isActive.length === 1) q += 20;
+        if (typeof p.stop === 'function' && p.stop.length === 1) q += 20;
+
+        if (typeof p.start === 'function' && p.start.length < 1) q -= 20;
+        if (typeof p.isActive === 'function' && p.isActive.length < 1) q -= 20;
+        if (typeof p.stop === 'function' && p.stop.length < 1) q -= 20;
+
+        if (typeof p.isComplete === 'function') q -= 5;
+        if (typeof p.getStatus === 'function') q -= 5;
+        if (typeof p.getResponseHeader === 'function') q -= 5;
+        if (typeof p.getLastError === 'function') q -= 5;
+        if (typeof p.send === 'function') q -= 5;
+        if (typeof p.abort === 'function') q -= 5;
+        if (typeof p.sample === 'function') q -= 5;
+        if (typeof p.initialize === 'function') q -= 5;
+        if (typeof p.fail === 'function') q -= 5;
+        if (typeof p.getName === 'function') q -= 5;
+
+        candidateKeys.push({ key: k, score: q });
+
+      }
+
+    }
+
+    candidateKeys.sort((a, b) => b.score - a.score);
+
+    for(const candidate of candidateKeys){
+
+      const k = candidate.key;
+      const v = objectHasOwn(_yt_player, k) && _yt_player[k];
+
+      const p = typeof v === 'function' ? v.prototype : 0;
+
+      const pKeys = new Set(Reflect.ownKeys(p));
+      
       if (p
-        && typeof p.start === 'function' && p.start.length === 1 // Qu
-        && typeof p.isActive === 'function' && p.isActive.length === 0
-        && typeof p.stop === 'function' && p.stop.length === 0
+        && typeof p.start === 'function' && pKeys.has("start") && p.start.length === 1 // Qu
+        && typeof p.isActive === 'function' && pKeys.has("isActive") && p.isActive.length === 0
+        && typeof p.stop === 'function' && pKeys.has("stop") && p.stop.length === 0
         && !p.isComplete && !p.getStatus && !p.getResponseHeader && !p.getLastError
         && !p.send && !p.abort
         && !p.sample && !p.initialize && !p.fail && !p.getName
@@ -8728,87 +9420,26 @@
 
 
       }
-
+      
     }
 
+    // ZqQu
     if (arr.length === 0) {
 
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
+      console.error(`[yt-js-engine-tamer] (KeXt.002) Key does not exist. [${w}]`);
     } else {
 
-      console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
-      return arr[0];
-    }
-
-  }
-
-
-  const getVG = (_yt_player) => {
-    const w = 'VG';
-
-    let arr = [];
-
-    for (const [k, v] of Object.entries(_yt_player)) {
-
-      const p = typeof v === 'function' ? v.prototype : 0;
-      if (p
-        && typeof p.show === 'function' && p.show.length === 1
-        && typeof p.hide === 'function' && p.hide.length === 0
-        && typeof p.stop === 'function' && p.stop.length === 0) {
-
-        arr = addProtoToArr(_yt_player, k, arr) || arr;
-
+      if (arr.length !== 1) {
+        console.error(`[yt-js-engine-tamer] (KeXt.002) multiple keys for [${w}]`, arr);
+      } else {
+        console.log(`[yt-js-engine-tamer] (KeXt.002) [${w}]`, arr);
       }
-
-    }
-
-
-    if (arr.length === 0) {
-
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
-    } else {
-
-      console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
-      return arr[0];
-    }
-
-
-
-  }
-
-
-  const getzo = (_yt_player) => {
-    const w = 'zo';
-
-    let arr = [];
-
-    for (const [k, v] of Object.entries(_yt_player)) {
-
-      if (
-        typeof v === 'function' && v.length === 3 && k.length < 3
-      ) {
-        const vt = `${v}`;
-        if (vt.length >= 21 && vt.includes(".style[")) {
-          if (/\((\w{1,3}),(\w{1,3}),(\w{1,3})\)\{[\s\S]*\1\.style\[\2\]=\3\W/.test(vt)) {
-            arr.push(k);
-          } else {
-            console.warn('[yt-js-engine-tamer] unexpected zo::vt', vt);
-          }
-        }
-      }
-
-    }
-
-    if (arr.length === 0) {
-
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
-    } else {
-
-      console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
       return arr[0];
     }
 
   }
+
+
 
   const addProtoToArr = (parent, key, arr) => {
 
@@ -8837,307 +9468,88 @@
 
   }
 
+
+  
   const getuG = (_yt_player) => {
 
     const w = 'uG';
 
     let arr = [];
 
-    for (const [k, v] of Object.entries(_yt_player)) {
+    const candidateKeys = [];
+    
+
+    for (const k of Reflect.ownKeys(_yt_player)) {
+      const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
 
       const p = typeof v === 'function' ? v.prototype : 0;
 
+      if (p) {
+
+        let q = 0;
+
+        if (typeof p.createElement === 'function') q += 50;
+        if (typeof p.detach === 'function') q += 50;
+        if (typeof p.update === 'function') q += 50;
+        if (typeof p.updateValue === 'function') q += 50;
+
+        if (q < 200) continue;
+
+        if (typeof p.createElement === 'function' && p.createElement.length === 2) q += 20;
+        if (typeof p.detach === 'function' && p.detach.length === 0) q += 20;
+        if (typeof p.update === 'function' && p.update.length === 1) q += 20;
+        if (typeof p.updateValue === 'function' && p.updateValue.length === 2) q += 20;
+
+
+        if (typeof p.createElement === 'function' && p.createElement.length < 2) q -= 20;
+        if (typeof p.update === 'function' && p.update.length < 1) q -= 20;
+        if (typeof p.updateValue === 'function' && p.updateValue.length < 2) q -= 20;
+
+        candidateKeys.push({ key: k, score: q });
+
+      }
+
+    }
+
+    candidateKeys.sort((a, b) => b.score - a.score);
+
+    for(const candidate of candidateKeys){
+
+      const k = candidate.key;
+      const v = objectHasOwn(_yt_player, k) && _yt_player[k];
+
+      const p = typeof v === 'function' ? v.prototype : 0;
+
+      const pKeys = new Set(Reflect.ownKeys(p));
+
       if (p
-        && typeof p.createElement === 'function' && p.createElement.length === 2
-        && typeof p.detach === 'function' && p.detach.length === 0
-        && typeof p.update === 'function' && p.update.length === 1
-        && typeof p.updateValue === 'function' && p.updateValue.length === 2
+        && typeof p.createElement === 'function' && pKeys.has("createElement") && p.createElement.length === 2
+        && typeof p.detach === 'function' && pKeys.has("detach") && p.detach.length === 0
+        && typeof p.update === 'function' && pKeys.has("update") && p.update.length === 1
+        && typeof p.updateValue === 'function' && pKeys.has("updateValue") && p.updateValue.length === 2
       ) {
 
         arr = addProtoToArr(_yt_player, k, arr) || arr;
 
       }
-
+      
     }
 
+    // uG
     if (arr.length === 0) {
 
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
+      console.error(`[yt-js-engine-tamer] (KeXt.003) Key does not exist. [${w}]`);
     } else {
 
-      console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
+      if (arr.length !== 1) {
+        console.error(`[yt-js-engine-tamer] (KeXt.003) multiple keys for [${w}]`, arr);
+      } else {
+        console.log(`[yt-js-engine-tamer] (KeXt.003) [${w}]`, arr);
+      }
       return arr[0];
     }
 
   }
-
-  /*
-
-  // QT might be used in future changes
-  const getQT = (_yt_player) => {
-    const w = 'QT';
-
-    let arr = [];
-    let brr = new Map();
-
-    for (const [k, v] of Object.entries(_yt_player)) {
-
-      const p = typeof v === 'function' ? v.prototype : 0;
-      if (p) {
-        let q = 0;
-        if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 7) q += 400;
-        else if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 8) q += 300;
-        else if (typeof p.handleGlobalKeyUp === 'function') q += 200;
-
-        if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 0) q -= 600; // avoid SV
-
-        if (q < 200) continue; // p.handleGlobalKeyUp must be available
-
-        if (typeof p.handleGlobalKeyDown === 'function' && p.handleGlobalKeyDown.length === 8) q += 80;
-        if (typeof p.handleGlobalKeyDown === 'function' && p.handleGlobalKeyDown.length === 7) q += 30;
-        if (typeof p.step === 'function' && p.step.length === 1) q += 10;
-        if (typeof p.step === 'function' && p.step.length !== 1) q += 5;
-
-
-        // differentiate QT and DX
-
-        q += 280;
-        if (typeof p.cueVideoByPlayerVars === 'function') q += 4;
-        if (typeof p.loadVideoByPlayerVars === 'function') q += 4;
-        if (typeof p.preloadVideoByPlayerVars === 'function') q += 4;
-        if (typeof p.seekBy === 'function') q += 4;
-        if (typeof p.seekTo === 'function') q += 4;
-        if (typeof p.getStoryboardFormat === 'function') q += 4;
-        if (typeof p.getDuration === 'function') q += 4;
-        if (typeof p.loadModule === 'function') q += 4;
-        if (typeof p.unloadModule === 'function') q += 4;
-        if (typeof p.getOption === 'function') q += 4;
-        if (typeof p.getOptions === 'function') q += 4;
-        if (typeof p.setOption === 'function') q += 4;
-        if (typeof p.addCueRange === 'function') q += 4;
-        if (typeof p.getDebugText === 'function') q += 4;
-        if (typeof p.getCurrentBroadcastId === 'function') q += 4;
-        if (typeof p.setSizeStyle === 'function') q += 4;
-        if (typeof p.showControls === 'function') q += 4;
-        if (typeof p.hideControls === 'function') q += 4;
-        if (typeof p.getVideoContentRect === 'function') q += 4;
-        if (typeof p.toggleFullscreen === 'function') q += 4;
-        if (typeof p.isFullscreen === 'function') q += 4;
-        if (typeof p.cancelPlayback === 'function') q += 4;
-        if (typeof p.getProgressState === 'function') q += 4;
-        if (typeof p.isInline === 'function') q += 4;
-        if (typeof p.setInline === 'function') q += 4;
-        if (typeof p.toggleSubtitles === 'function') q += 4;
-        if (typeof p.getPlayerSize === 'function') q += 4;
-        if (typeof p.wakeUpControls === 'function') q += 4;
-        if (typeof p.setCenterCrop === 'function') q += 4;
-        if (typeof p.getLoopVideo === 'function') q += 4;
-        if (typeof p.setLoopVideo === 'function') q += 4;
-
-
-        if (q > 0) arr = addProtoToArr(_yt_player, k, arr) || arr;
-
-        if (q > 0) brr.set(k, q);
-
-      }
-
-    }
-
-    if (arr.length === 0) {
-
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
-    } else {
-
-      arr = arr.map(key => [key, (brr.get(key) || 0)]);
-
-      if (arr.length > 1) arr.sort((a, b) => b[1] - a[1]);
-
-      if (arr.length > 2) console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
-      return arr[0][0];
-    }
-
-  }
-
-  // SV might be used in future changes
-  const getSV = (_yt_player) => {
-    const w = 'SV';
-
-    let arr = [];
-    let brr = new Map();
-
-    for (const [k, v] of Object.entries(_yt_player)) {
-
-      const p = typeof v === 'function' ? v.prototype : 0;
-      if (p) {
-        let q = 0;
-        if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 7) q += 400;
-        else if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 8) q += 300;
-        else if (typeof p.handleGlobalKeyUp === 'function') q += 200;
-
-        if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 0) q += 600; // SV
-
-        if (q < 200) continue; // p.handleGlobalKeyUp must be available
-
-        if (typeof p.handleGlobalKeyDown === 'function' && p.handleGlobalKeyDown.length === 8) q += 80;
-        if (typeof p.handleGlobalKeyDown === 'function' && p.handleGlobalKeyDown.length === 7) q += 30;
-        if (typeof p.step === 'function' && p.step.length === 1) q += 10;
-        if (typeof p.step === 'function' && p.step.length !== 1) q += 5;
-
-
-        // differentiate QT and DX
-
-
-        q += 280;
-
-        if (typeof p.cueVideoByPlayerVars === 'function') q -= 4;
-        if (typeof p.loadVideoByPlayerVars === 'function') q -= 4;
-        if (typeof p.preloadVideoByPlayerVars === 'function') q -= 4;
-        if (typeof p.seekBy === 'function') q -= 4;
-        if (typeof p.seekTo === 'function') q -= 4;
-        if (typeof p.getStoryboardFormat === 'function') q -= 4;
-        if (typeof p.getDuration === 'function') q -= 4;
-        if (typeof p.loadModule === 'function') q -= 4;
-        if (typeof p.unloadModule === 'function') q -= 4;
-        if (typeof p.getOption === 'function') q -= 4;
-        if (typeof p.getOptions === 'function') q -= 4;
-        if (typeof p.setOption === 'function') q -= 4;
-        if (typeof p.addCueRange === 'function') q -= 4;
-        if (typeof p.getDebugText === 'function') q -= 4;
-        if (typeof p.getCurrentBroadcastId === 'function') q -= 4;
-        if (typeof p.setSizeStyle === 'function') q -= 4;
-        if (typeof p.showControls === 'function') q -= 4;
-        if (typeof p.hideControls === 'function') q -= 4;
-        if (typeof p.getVideoContentRect === 'function') q -= 4;
-        if (typeof p.toggleFullscreen === 'function') q -= 4;
-        if (typeof p.isFullscreen === 'function') q -= 4;
-        if (typeof p.cancelPlayback === 'function') q -= 4;
-        if (typeof p.getProgressState === 'function') q -= 4;
-        if (typeof p.isInline === 'function') q -= 4;
-        if (typeof p.setInline === 'function') q -= 4;
-        if (typeof p.toggleSubtitles === 'function') q -= 4;
-        if (typeof p.getPlayerSize === 'function') q -= 4;
-        if (typeof p.wakeUpControls === 'function') q -= 4;
-        if (typeof p.setCenterCrop === 'function') q -= 4;
-        if (typeof p.getLoopVideo === 'function') q -= 4;
-        if (typeof p.setLoopVideo === 'function') q -= 4;
-
-
-        if (q > 0) arr = addProtoToArr(_yt_player, k, arr) || arr;
-
-        if (q > 0) brr.set(k, q);
-
-      }
-
-    }
-
-    if (arr.length === 0) {
-
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
-    } else {
-
-      arr = arr.map(key => [key, (brr.get(key) || 0)]);
-
-      if (arr.length > 1) arr.sort((a, b) => b[1] - a[1]);
-
-      if (arr.length > 2) console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
-      return arr[0][0];
-    }
-
-  }
-
-  // no DX key
-  const getDX = (_yt_player) => {
-    const w = 'DX';
-
-    let arr = [];
-    let brr = new Map();
-
-    for (const [k, v] of Object.entries(_yt_player)) {
-
-      const p = typeof v === 'function' ? v.prototype : 0;
-      if (p) {
-        let q = 0;
-        if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 7) q += 400;
-        else if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 8) q += 300;
-        else if (typeof p.handleGlobalKeyUp === 'function') q += 200;
-
-        if (typeof p.handleGlobalKeyUp === 'function' && p.handleGlobalKeyUp.length === 0) q -= 600; // avoid SV
-
-
-        if (!(typeof p.init === 'function' && p.init.length === 0)) q -= 300; // init is required
-
-        if (q < 200) continue; // p.handleGlobalKeyUp must be available
-
-        if (typeof p.handleGlobalKeyDown === 'function' && p.handleGlobalKeyDown.length === 8) q += 80;
-        if (typeof p.handleGlobalKeyDown === 'function' && p.handleGlobalKeyDown.length === 7) q += 30;
-        if (typeof p.step === 'function' && p.step.length === 1) q += 10;
-        if (typeof p.step === 'function' && p.step.length !== 1) q += 5;
-
-
-        // differentiate QT and DX
-
-
-        q += 280;
-
-        if (typeof p.cueVideoByPlayerVars === 'function') q -= 4;
-        if (typeof p.loadVideoByPlayerVars === 'function') q -= 4;
-        if (typeof p.preloadVideoByPlayerVars === 'function') q -= 4;
-        if (typeof p.seekBy === 'function') q -= 4;
-        if (typeof p.seekTo === 'function') q -= 4;
-        if (typeof p.getStoryboardFormat === 'function') q -= 4;
-        if (typeof p.getDuration === 'function') q -= 4;
-        if (typeof p.loadModule === 'function') q -= 4;
-        if (typeof p.unloadModule === 'function') q -= 4;
-        if (typeof p.getOption === 'function') q -= 4;
-        if (typeof p.getOptions === 'function') q -= 4;
-        if (typeof p.setOption === 'function') q -= 4;
-        if (typeof p.addCueRange === 'function') q -= 4;
-        if (typeof p.getDebugText === 'function') q -= 4;
-        if (typeof p.getCurrentBroadcastId === 'function') q -= 4;
-        if (typeof p.setSizeStyle === 'function') q -= 4;
-        if (typeof p.showControls === 'function') q -= 4;
-        if (typeof p.hideControls === 'function') q -= 4;
-        if (typeof p.getVideoContentRect === 'function') q -= 4;
-        if (typeof p.toggleFullscreen === 'function') q -= 4;
-        if (typeof p.isFullscreen === 'function') q -= 4;
-        if (typeof p.cancelPlayback === 'function') q -= 4;
-        if (typeof p.getProgressState === 'function') q -= 4;
-        if (typeof p.isInline === 'function') q -= 4;
-        if (typeof p.setInline === 'function') q -= 4;
-        if (typeof p.toggleSubtitles === 'function') q -= 4;
-        if (typeof p.getPlayerSize === 'function') q -= 4;
-        if (typeof p.wakeUpControls === 'function') q -= 4;
-        if (typeof p.setCenterCrop === 'function') q -= 4;
-        if (typeof p.getLoopVideo === 'function') q -= 4;
-        if (typeof p.setLoopVideo === 'function') q -= 4;
-
-
-        if (q > 0) arr = addProtoToArr(_yt_player, k, arr) || arr;
-
-        if (q > 0) brr.set(k, q);
-
-      }
-
-    }
-
-    if (arr.length === 0) {
-
-      console.warn(`[yt-js-engine-tamer] (key-extraction) Key does not exist. [${w}]`);
-    } else {
-
-      arr = arr.map(key => [key, (brr.get(key) || 0)]);
-
-      if (arr.length > 1) arr.sort((a, b) => b[1] - a[1]);
-
-      if (arr.length > 2) console.log(`[yt-js-engine-tamer] (key-extraction) [${w}]`, arr);
-      return arr[0][0];
-    }
-
-
-
-  }
-
-  */
 
 
   const isPrepareCachedV = (FIX_avoid_incorrect_video_meta ? true : false) && (window === top);
@@ -9319,16 +9731,16 @@
 
       let pr = null;
 
-      let hState = pdGet.call(document) === 'hidden';
+      let hState = reflectApply(pdGet, document, []) === 'hidden';
       // let cid = 0;
-      pureAddEventListener.call(document, 'visibilitychange', (evt) => {
-        const newHState = pdGet.call(document) === 'hidden';
+      reflectApply(pureAddEventListener, document, ['visibilitychange', (evt) => {
+        const newHState = reflectApply(pdGet, document, []) === 'hidden';
         if (hState !== newHState) {
           // if (cid > 0) cid = clearInterval(cid);
           hState = newHState;
           if (!hState && pr) pr = pr.resolve();
         }
-      });
+      }]);
 
       // cid = setInterval(() => {
       //   const newHState = document.visibilityState === 'hidden';
@@ -9632,7 +10044,7 @@
         // const did = Math.floor(Math.random() * 314159265359 + 314159265359).toString(36);
 
         // console.log(8380,did, cv, sv)
-        if (!cv && !sv) return true;
+        if (!cv && !sv && sv !== 0) return true;
         if (cv === sv) return true;
 
         // skip 0~9px => L>=4
@@ -9646,6 +10058,8 @@
             const { screenWidth, screenHeight } = getScreenInfo;
             let pWidth = screenWidth + 1024;
             let pHeight = screenHeight + 768;
+            // [Intended design] A change smaller than about 1px (depending on the screen width) is skipped to avoid useless style updates.
+            // It is compared with the current value, so the small changes cannot be accumulated to a large error.
             const minRatio = 0.003;
             const dw = pWidth * 0.0003; // min dw = 0.3072
             const dh = pHeight * 0.0003; // min dh = 0.2304
@@ -9710,11 +10124,14 @@
 
         let arr = [];
 
-        for (const [k, v] of Object.entries(_yt_player)) {
+        const keys = Reflect.ownKeys(_yt_player);
+        for (const k of keys) {
+
+          const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
 
           const p = typeof v === 'function' ? v.prototype : 0;
           if (p
-            && typeof p[evKey] === 'function' && p[evKey].length >= 0 && !p[fvKey]
+            && typeof p[evKey] === 'function' && objectHasOwn(p, evKey) && p[evKey].length >= 0 && !p[fvKey]
 
           ) {
             arr = addProtoToArr(_yt_player, k, arr) || arr;
@@ -9811,19 +10228,27 @@
       if (FIX_Polymer_AF && Polymer && Polymer.RenderStatus && !isAmended_Polymer_RenderStatus) {
         isAmended_Polymer_RenderStatus = true;
 
-        if (typeof Polymer.RenderStatus.beforeNextRender === 'function' && typeof Polymer.RenderStatus.afterNextRender === 'function' && Polymer.RenderStatus.beforeNextRender.length === 3 && Polymer.RenderStatus.afterNextRender.length === 3) {
+        if (typeof Polymer.RenderStatus.beforeNextRender === 'function' && typeof Polymer.RenderStatus.afterNextRender === 'function'
+          && objectHasOwn(Polymer.RenderStatus, "beforeNextRender") && objectHasOwn(Polymer.RenderStatus, "afterNextRender")
+          && Polymer.RenderStatus.beforeNextRender.length === 3 && Polymer.RenderStatus.afterNextRender.length === 3) {
+          console.log('[yt-js-engine-tamer] FIX_Polymer_AF fix applied');
           let arrBefore = null, arrAfter = null;
           const push = Array.prototype.push;
           let arr = null;
-          Array.prototype.push = function () {
+          Array.prototype.push = function (...args) {
             arr = this;
+            return reflectApply(push, this, args);
           }
-          Polymer.RenderStatus.beforeNextRender({}, {}, {});
-          if (arr) arrBefore = arr;
-          arr = null;
-          Polymer.RenderStatus.afterNextRender({}, {}, {});
-          if (arr) arrAfter = arr;
-          arr = null;
+          try {
+            Polymer.RenderStatus.beforeNextRender({}, function () { }, {});
+            if (arr) arrBefore = arr;
+            arr = null;
+            Polymer.RenderStatus.afterNextRender({}, function () { }, {});
+            if (arr) arrAfter = arr;
+            arr = null;
+          } catch (e) { 
+            console.warn(e);
+          }
           Array.prototype.push = push;
           Polymer.RenderStatus.arrBefore = arrBefore;
           Polymer.RenderStatus.arrAfter = arrAfter;
@@ -9850,7 +10275,7 @@
             }
 
             arrBefore.push = arrAfter.push = function (a) {
-              if (arguments.length !== 1 || !a || a.length === 0 || !a[0]) return push.apply(this, arguments);
+              if (arguments.length !== 1 || !a || a.length === 0 || !a[0]) return reflectApply(push, this, arguments);
               if (a[0].deref) a[0] = kRef(a[0]);
               const f = a[1]
               const obj = a[0]
@@ -9859,12 +10284,14 @@
               if (!obj[wk]) obj[wk] = mWeakRef(obj);
               a[0] = obj[wk]
               // console.log(4992, a)
-              return push.call(this, a);
+              return reflectApply(push, this, [a]);
             }
 
           }
 
 
+        } else {
+          console.error('[yt-js-engine-tamer] FIX_Polymer_AF fix NOT applied');
         }
         // Polymer.RenderStatus.beforeNextRender
       }
@@ -9903,7 +10330,7 @@
               const p = this.node;
 
               if (p instanceof Document && p.isConnected === true) {
-                return pd4b.value.call(p, query);
+                return reflectApply(pd4b.value, p, [query]);
               }
 
             } catch (e) { }
@@ -9938,7 +10365,7 @@
               const p = this.node;
 
               if (p instanceof Document && p.isConnected === true) {
-                return pd6b.value.call(p, query);
+                return reflectApply(pd6b.value, p, [query]);
               }
 
             } catch (e) {
@@ -10072,7 +10499,7 @@
             console.log(e);
           }
         }
-        return arguments.length === 1 ? f.call(this, a) : f.apply(this, arguments);
+        return reflectApply(f, this, arguments);
       }
 
     })();
@@ -10099,234 +10526,238 @@
 
     }
 
+    if (FIX_schedulerInstanceInstance & 2) {
 
-    // let schedulerInstancePropOfTimerType = '';
-    // let schedulerInstancePropOfTimerId = '';
-    (FIX_schedulerInstanceInstance & 2) && (async () => {
+      const resolveRenderingList = [];
+      resolveRenderingList.push = resolveRenderingList.push;
+      resolveRenderingList.slice = resolveRenderingList.slice;
+      let postMessage;
 
-      const schedulerInstanceInstance_ = await schedulerInstanceObservable.obtain();
-
-      if (!schedulerInstanceInstance_) return;
-
-      const checkOK = typeof schedulerInstanceInstance_.start === 'function' && !schedulerInstanceInstance_.start993 && !schedulerInstanceInstance_.stop && !schedulerInstanceInstance_.cancel && !schedulerInstanceInstance_.terminate && !schedulerInstanceInstance_.interupt;
-      if (checkOK) {
-
-        let resolveRendering = null;
-
-        let cmPr = new PromiseExternal();
-        const cm = document.createComment('0');
-        const cmObs = new MutationObserver(() => {
-          if (resolveRendering) {
-            resolveRendering();
-            resolveRendering = null;
-          }
-          cmPr.resolve();
-          cmPr = new PromiseExternal();
-        });
-        cmObs.observe(cm, {characterData: true})
-
-        let web_emulated_idle_callback_delay_val = null;
-
-        const getRenderIdleCallbackMs = () => {
-          if (typeof web_emulated_idle_callback_delay_val === 'number') return web_emulated_idle_callback_delay_val;
-          const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
-          const delay = (config.EXPERIMENT_FLAGS || 0).web_emulated_idle_callback_delay || (config.EXPERIMENTS_FORCED_FLAGS || 0).web_emulated_idle_callback_delay;
-          if (typeof delay === 'number') web_emulated_idle_callback_delay_val = delay;
-          return web_emulated_idle_callback_delay_val;
-        }
-        let isDelayRenderFn_firstCheck = true;
-        let isDelayRenderFn_key = null;
-      
-        const isDelayRenderFn = (f) => {
-          if (!isDelayRenderFn_firstCheck) return (typeof ytglobal === 'undefined' ? false : ((ytglobal || 0).schedulerInstanceInstance_ || 0)[isDelayRenderFn_key] === f);
-          isDelayRenderFn_firstCheck = false;
-          if (typeof ytglobal === 'undefined') return false;
-          const globalInstance = ((ytglobal || 0).schedulerInstanceInstance_ || 0);
-          if (!globalInstance) return false;
-          for (const entry of Object.entries(Object.getOwnPropertyDescriptors(globalInstance))) {
-            if (entry[1].value === f && entry[1].enumerable && entry[1].writable && entry[1].configurable) {
-              isDelayRenderFn_key = entry[0]
-              console.log('[yt-js-engine-tamer] web_emulated_idle_callback fix applied');
-              return true;
-            }
-          }
-          return false;
-        }
-
-        schedulerInstanceInstance_.start993 = schedulerInstanceInstance_.start;
-
-        let requestingFn = null;
-        let requestingArgs = null;
-
-        const f = function () {
-          requestingFn = this.fn;
-          requestingArgs = [...arguments];
-          return 12373;
-        };
-
-        const fakeFns = [
-          f.bind({ fn: requestAnimationFrame }),
-          f.bind({ fn: setInterval }),
-          f.bind({ fn: setTimeout }),
-          f.bind({ fn: requestIdleCallback })
-        ];
-
-        let mzt = 0;
-
-        let _fnSelectorProp = null;
-        const mkFns = new Array(4);
-
-        /*
-          case 1:
-              var a = this.K;
-              this.g = this.I ? window.requestIdleCallback(a, {
-                  timeout: 3E3
-              }) : window.setTimeout(a, ma);
-              break;
-          case 2:
-              this.g = window.setTimeout(this.M, this.N);
-              break;
-          case 3:
-              this.g = window.requestAnimationFrame(this.L);
-              break;
-          case 4:
-              this.g = window.setTimeout(this.J, 0)
-          }
-
-        */
-        const startFnHandler = {
-          get(target, prop, receiver) {
-            if (prop === '$$12377$$') return true;
-            if (prop === '$$12378$$') return target;
-
-            // console.log('get',prop)
-            return target[prop]
-          },
-          set(target, prop, value, receiver) {
-            // console.log('set', prop, value)
-
-
-            if (value >= 1 && value <= 4) _fnSelectorProp = prop;
-            if (value === 12373 && _fnSelectorProp) {
-
-              const schedulerTypeSelection = target[_fnSelectorProp];
-              const timerIdProp = prop;
-
-              //  console.log(3991, requestingFn, requestingArgs[0], requestingArgs[1])
-              // if (schedulerTypeSelection && schedulerTypeSelection >= 1 && schedulerTypeSelection <= 4 && timerIdProp) {
-              //   schedulerInstancePropOfTimerType = _fnSelectorProp || '';
-              //   schedulerInstancePropOfTimerId = timerIdProp || '';
-              // }
-
-              if (schedulerTypeSelection === 3 && requestingFn === requestAnimationFrame) { // rAF(fn)
-                target[timerIdProp] = baseRAF.apply(window, requestingArgs);
-              } else if (schedulerTypeSelection === 2 && requestingFn === setTimeout) { // setTimeout(fn, delay)
-                // rare
-                target[timerIdProp] = mkFns[2].apply(window, requestingArgs);
-              } else if (schedulerTypeSelection === 4 && requestingFn === setTimeout && !requestingArgs[1]) { // setTimeout(fn, 0)
-                // often
-                if ((FIX_schedulerInstanceInstance & 4)) {
-                  const f = requestingArgs[0];
-                  const tir = ++mzt;
-                  nextBrowserTick_(() => {
-                    if (target[timerIdProp] === -tir) f();
-                  });
-                  target[_fnSelectorProp] = 940;
-                  target[timerIdProp] = -tir;
-                } else {
-                  const f = requestingArgs[0];
-                  const tir = ++mzt;
-                  Promise.resolve().then(() => {
-                    if (target[timerIdProp] === -tir) f();
-                  });
-                  target[_fnSelectorProp] = 930;
-                  target[timerIdProp] = -tir;
-                }
-              } else if (schedulerTypeSelection === 1 && (requestingFn === requestIdleCallback || requestingFn === setTimeout)) { // setTimeout(requestIdleCallback)
-                // often
-                if (requestingFn === requestIdleCallback && (requestingArgs[0] || 0).name === "bound " && (requestingArgs[1] || 0).timeout === 3000 && isDelayRenderFn(requestingArgs[0])) {
-                  cm.data = (cm.data & 7) + 1;
-                  let renderFn = requestingArgs[0];
-                  const resolveRendering_ = () => {
-                    const renderFn_ = renderFn;
-                    if (renderFn_) {
-                      renderFn = null;
-                      renderFn_();
-                    }
-                  };
-                  resolveRendering = resolveRendering_;
-                  // console.log(299,requestingArgs[0], requestingArgs[0].name)
-                  target[timerIdProp] = requestIdleCallback(resolveRendering_, { timeout: 300 });
-
-                  // cm.data = (cm.data & 7) + 1;
-                  // target[timerIdProp] = Math.random();
-
-                } else if (requestingFn === setTimeout && (requestingArgs[0] || 0).name === "bound " && (requestingArgs[1] === getRenderIdleCallbackMs()) && isDelayRenderFn(requestingArgs[0])) {
-
-                  cm.data = (cm.data & 7) + 1;
-
-                  let renderFn = requestingArgs[0];
-                  const resolveRendering_ = () => {
-                    const renderFn_ = renderFn;
-                    if (renderFn_) {
-                      renderFn = null;
-                      renderFn_();
-                    }
-                  };
-                  resolveRendering = resolveRendering_;
-
-                  target[timerIdProp] = mkFns[2].call(window, resolveRendering_, 300);
-
-
-                } else {
-                  if (requestingFn === requestIdleCallback) {
-                    target[timerIdProp] = requestIdleCallback.apply(window, requestingArgs);
-                  } else {
-                    target[timerIdProp] = mkFns[2].apply(window, requestingArgs);
-                  }
-                }
-              } else {
-                target[_fnSelectorProp] = 0;
-                target[timerIdProp] = 0;
-              }
-            } else {
-              target[prop] = value;
-            }
-            return true;
-          }
-        };
-
-        let startBusy = false;
-        schedulerInstanceInstance_.start = function () {
-          if (startBusy) return;
-          startBusy = true;
+      const portFn = () => {
+        if (resolveRenderingList.length === 1) {
+          const fn = resolveRenderingList[0];
+          resolveRenderingList.length = 0;
+          fn();
+        } else if (resolveRenderingList.length > 0) {
+          const fns = resolveRenderingList.slice(0);
+          resolveRenderingList.length = 0;
           try {
-            mkFns[0] = window.requestAnimationFrame;
-            mkFns[1] = window.setInterval;
-            mkFns[2] = window.setTimeout;
-            mkFns[3] = window.requestIdleCallback;
-            const tThis = this['$$12378$$'] || this;
-            window.requestAnimationFrame = fakeFns[0]
-            window.setInterval = fakeFns[1]
-            window.setTimeout = fakeFns[2]
-            window.requestIdleCallback = fakeFns[3]
-            _fnSelectorProp = null;
-            tThis.start993.call(new Proxy(tThis, startFnHandler));
-            _fnSelectorProp = null;
-            window.requestAnimationFrame = mkFns[0];
-            window.setInterval = mkFns[1];
-            window.setTimeout = mkFns[2];
-            window.requestIdleCallback = mkFns[3];
+            for (const fn of fns) {
+              fn();
+            }
           } catch (e) {
-            console.warn(e);
+            console.error(e);
+            throw e;
           }
-          startBusy = false;
         }
+      };
 
-        schedulerInstanceInstance_.start.toString = schedulerInstanceInstance_.start993.toString.bind(schedulerInstanceInstance_.start993);
-
+      if (typeof MessageChannel !== "undefined") {
+        let { port1, port2 } = new MessageChannel();
+        port1.onmessage = portFn;
+        postMessage = port2.postMessage.bind(port2);
+        port1 = port2 = null;
+      } else {
+        postMessage = portFn;
       }
-    })();
+
+      ;(async () => {
+
+        const schedulerInstanceInstance_ = await schedulerInstanceObservable.obtain();
+
+        if (!schedulerInstanceInstance_) return;
+
+        // patch the prototype so that the hook is still effective after yt.scheduler.instance.dispose()
+        const instProto = Reflect.getPrototypeOf(schedulerInstanceInstance_);
+        const target = instProto && objectHasOwn(instProto, 'start') && !objectHasOwn(schedulerInstanceInstance_, 'start') ? instProto : schedulerInstanceInstance_;
+        const start = target.start;
+
+        if (target.start993 || target.stop || target.cancel || target.terminate || target.interupt) {
+          // hooked already, or another scheduler class (e.g. /embed/ has its own scheduler with `stop`)
+          console.debug('[yt-js-engine-tamer] scheduler.start fix is not for this page');
+        } else if (typeof start !== 'function' || start.length !== 0) {
+          reportYtEngine(`scheduler.start is not hooked; signature = ${typeof start === 'function' ? fnIntegrity(start) : typeof start}`, start);
+        } else {
+          // just warning. The hook does not depend on the exact coding
+          if (!fnIntegrity(start, '0.100.65')) reportYtEngine(`scheduler.start; signature = ${fnIntegrity(start)}; expected = 0.100.65`, start);
+
+          /*
+
+            // 0.100.65 @ 2026.12.30
+
+            f.start = function() {
+              this.H = !1;
+              if (this.h === 0)
+                  switch (this.B = O(this),
+                  this.B) {
+                  case 1:
+                      var a = this.T;
+                      this.h = this.N ? window.requestIdleCallback(a, {
+                          timeout: 3E3
+                      }) : window.setTimeout(a, ja);
+                      break;
+                  case 2:
+                      this.h = window.setTimeout(this.W, this.X);
+                      break;
+                  case 3:
+                      this.h = window.requestAnimationFrame(this.U);
+                      break;
+                  case 4:
+                      this.h = window.setTimeout(this.R, 0);
+                      break;
+                  case 5:
+                      this.h = window.setTimeout(this.V, F)
+                  }
+            }
+
+            The property names are different in every build, and there are other number properties with similar values
+            (e.g. timeout this.X, priority threshold this.o). Do NOT guess the schedule type or the timer id from property access.
+
+            - schedule type: known by which window function is called. YouTube's own type (this.B) is never changed,
+              because YouTube uses it to cancel the timer and to decide whether to reschedule.
+            - timer id: the property which was empty and then has exactly the value returned by that window function.
+
+          */
+
+          const cm = document.createComment('0');
+          const cmObs = new MutationObserver(() => {
+            postMessage(true);
+          });
+          cmObs.observe(cm, { characterData: true });
+
+          let idleDelay = -1;
+          // see `web_emulated_idle_callback_delay` in scheduler.js
+          const getIdleDelay = () => {
+            if (idleDelay < 0) {
+              const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
+              const delay = (config.EXPERIMENT_FLAGS || 0).web_emulated_idle_callback_delay;
+              idleDelay = delay === undefined ? 300 : (+delay || 0);
+            }
+            return idleDelay;
+          };
+
+          const TIMER_TOKEN = -0.8125; // never be a real timer id
+          const TYPE_TIMEOUT = 1;
+          const TYPE_RAF = 2;
+          const TYPE_IDLE = 3;
+
+          let timerIdKey = '';
+          let capturing = false;
+          let capturedType = 0;
+          let capturedFn = null;
+          let capturedArg = undefined;
+          let nativeId = undefined;
+          let setTimeout0, requestAnimationFrame0, requestIdleCallback0;
+
+          const callNative = (type, fn, arg) => reflectApply(type === TYPE_TIMEOUT ? setTimeout0 : type === TYPE_RAF ? requestAnimationFrame0 : requestIdleCallback0, window, [fn, arg]);
+
+          const capture = (type, fn, arg) => {
+            if (!timerIdKey || capturedType !== 0) return (nativeId = callNative(type, fn, arg)); // learning, or more than one call
+            capturedType = type;
+            capturedFn = fn;
+            capturedArg = arg;
+            return TIMER_TOKEN;
+          };
+          const setTimeoutFake = function (fn, arg) { return capture(TYPE_TIMEOUT, fn, arg); };
+          const requestAnimationFrameFake = function (fn) { return capture(TYPE_RAF, fn, undefined); };
+          const requestIdleCallbackFake = function (fn, arg) { return capture(TYPE_IDLE, fn, arg); };
+
+          const findKeys = (inst, value) => Object.keys(inst).filter(key => inst[key] === value);
+
+          const unhook = (reason) => {
+            target.start = start;
+            reportYtEngine(`scheduler.start is unhooked; ${reason}; signature = ${fnIntegrity(start)}`, start);
+          };
+
+          let mzt = 0;
+
+          /**
+           * The callback will be invoked only if its timer is not cancelled or replaced by YouTube.
+           * @returns {any} timer id. It must be accepted by YouTube's cancellation (window.clearTimeout, window.cancelIdleCallback, etc)
+           */
+          const schedule = (inst, type, fn, arg) => {
+            if (type === TYPE_RAF) return baseRAF(fn);
+            const isTimeout = type === TYPE_TIMEOUT;
+            const delay = isTimeout ? (+arg || 0) : 0;
+            if (isTimeout && delay > 0 && delay !== getIdleDelay()) return callNative(type, fn, arg); // setTimeout(fn, delay)
+
+            let id;
+            const run = () => {
+              const fn_ = fn, inst_ = inst;
+              fn = inst = null;
+              if (fn_ !== null && inst_[timerIdKey] === id) fn_();
+            };
+            if (isTimeout && delay <= 0) {
+              // setTimeout(fn, 0)
+              mzt = (mzt & 1073741823) + 1;
+              id = -mzt; // clearTimeout(id) does nothing
+              (FIX_schedulerInstanceInstance & 4) ? nextBrowserTick_(run) : Promise.resolve().then(run);
+            } else {
+              // requestIdleCallback or its emulation: run it soon, with the native timer as fallback
+              cm.data = (cm.data & 7) + 1;
+              resolveRenderingList.push(run);
+              id = isTimeout ? callNative(type, run, 300.0078125) : requestIdleCallback(run, { timeout: 300.0078125 });
+            }
+            return id;
+          };
+
+          target.start993 = start;
+          target.start = function () {
+            if (capturing) return;
+            if (timerIdKey && this[timerIdKey]) return reflectApply(start, this, []); // already scheduled. YouTube will not schedule again
+
+            setTimeout0 = window.setTimeout;
+            requestAnimationFrame0 = window.requestAnimationFrame;
+            requestIdleCallback0 = window.requestIdleCallback;
+            nativeId = undefined;
+            const before = timerIdKey ? null : { ...this };
+            capturing = true;
+            try {
+              window.setTimeout = setTimeoutFake;
+              window.requestAnimationFrame = requestAnimationFrameFake;
+              if (requestIdleCallback0) window.requestIdleCallback = requestIdleCallbackFake;
+              reflectApply(start, this, []);
+            } finally {
+              window.setTimeout = setTimeout0;
+              window.requestAnimationFrame = requestAnimationFrame0;
+              if (requestIdleCallback0) window.requestIdleCallback = requestIdleCallback0;
+              capturing = false;
+            }
+
+            if (!timerIdKey) {
+              if (nativeId === undefined) return; // nothing to schedule
+              // scheduled natively. If other properties happen to have the same value, find it next time
+              const keys = findKeys(this, nativeId).filter(key => !before[key]); // the timer id was 0
+              if (keys.length === 1) {
+                timerIdKey = keys[0];
+                console.log('[yt-js-engine-tamer] scheduler.start fix applied');
+              } else if (keys.length === 0) {
+                unhook('timer id is not found');
+              }
+              return;
+            }
+
+            const type = capturedType, fn = capturedFn, arg = capturedArg;
+            if (type === 0) return; // nothing to schedule
+            capturedType = 0;
+            capturedFn = capturedArg = null;
+
+            if (this[timerIdKey] === TIMER_TOKEN) {
+              this[timerIdKey] = schedule(this, type, fn, arg);
+            } else {
+              const id = callNative(type, fn, arg);
+              for (const key of findKeys(this, TIMER_TOKEN)) this[key] = id;
+              unhook('timer id is moved');
+            }
+          };
+
+          target.start.toString = start.toString.bind(start);
+
+        }
+      })();
+
+    }
+
 
     FIX_yt_player && !isChatRoomURL && (async () => {
 
@@ -10357,6 +10788,16 @@
         }
         const gkp = gk.prototype;
 
+        if (typeof gkp.start !== 'function' || gkp.start.length !== 0) {
+          console.warn('[yt-js-engine-tamer] FIX_yt_player::g[keyZqOu] .start arguments length mismatch');
+          return;
+        }
+
+        if (typeof gkp.stop !== 'function' || gkp.stop.length !== 0) {
+          console.warn('[yt-js-engine-tamer] FIX_yt_player::g[keyZqOu] .stop arguments length mismatch');
+          return;
+        }
+
         const dummyObject = new gk;
         const nilFunc = () => { };
 
@@ -10369,27 +10810,42 @@
         let keyFuncC = '';
         let keyCidj = '';
 
-        for (const [t, y] of Object.entries(dummyObject)) {
-          if (y instanceof Window) keyWindow = t;
+        for (const t of Reflect.ownKeys(dummyObject)) {
+          const y = (Object.getOwnPropertyDescriptor(dummyObject, t) || 0).value;
+          if (y instanceof Window) {
+            keyWindow = t;
+          }
         }
+
+        const vt = `${dummyObject.start}`;
 
         const dummyObjectProxyHandler = {
           get(target, prop) {
             let v = target[prop]
             if (v instanceof Window && !keyWindow) {
-              keyWindow = t;
+              keyWindow = prop;
             }
             let y = typeof v === 'function' ? nilFunc : typeof v === 'object' ? nilObj : v;
-            if (prop === keyWindow) y = {
-              requestAnimationFrame(f) {
-                return 3;
-              },
-              cancelAnimationFrame() {
+            if (prop === keyWindow) {
+              if (vt.includes(`this.${prop}`)) {
+                y = {
+                  requestAnimationFrame(f) {
+                    return 3;
+                  },
+                  cancelAnimationFrame() {
 
+                  }
+                }
+              } else {
+                console.error("yt code invalid - 0xE345")
               }
-            }
+          }
             if (!keyFuncC && typeof v === 'function' && !(prop in target.constructor.prototype)) {
-              keyFuncC = prop;
+              if (vt.includes(`this.${prop}`)) {
+                keyFuncC = prop;
+              } else {
+                console.error("yt code invalid - 0xE346")
+              }
             }
             // console.log('[get]', prop, typeof target[prop])
 
@@ -10399,10 +10855,18 @@
           set(target, prop, value) {
 
             if (typeof value === 'boolean' && !keyBoolD) {
-              keyBoolD = prop;
+              if (vt.includes(`this.${prop}`)) {
+                keyBoolD = prop;
+              } else {
+                console.error("yt code invalid - 0xE347")
+              }
             }
             if (typeof value === 'number' && !keyCidj && value >= 2) {
-              keyCidj = prop;
+              if (vt.includes(`this.${prop}`)) {
+                keyCidj = prop;
+              } else {
+                console.error("yt code invalid - 0xE348")
+              }
             }
 
             // console.log('[set]', prop, value)
@@ -10412,10 +10876,15 @@
           }
         };
 
-        dummyObject.start.call(new Proxy(dummyObject, dummyObjectProxyHandler));
+        reflectApply(dummyObject.start, new Proxy(dummyObject, dummyObjectProxyHandler), []);
 
         // console.log('gkp.start',gkp.start);
         // console.log('gkp.stop',gkp.stop);
+        if (!keyFuncC || !keyBoolD || !keyCidj) {
+          reportYtEngine(`player rAF g.${k} is not hooked; ${JSON.stringify({ keyFuncC, keyBoolD, keyCidj, keyWindow })}`, gk, gkp.start, gkp.stop);
+          return;
+        }
+
         gkp._activation = false;
 
         gkp.start = function () {
@@ -10457,284 +10926,6 @@
           }
         */
       }
-
-      // if (fOption & 2) {
-      //   const keyzo = PERF_471489_ ? getzo(_yt_player) : null;
-
-      //   if (keyzo) {
-
-      //     k = keyzo;
-
-      //     const attrUpdateFn = g[k];
-      //     // console.log(5992, attrUpdateFn)
-      //     g['$$original$$' + k] = attrUpdateFn;
-      //     const zoTransform = async (a, c) => {
-
-      //       let transformType = '';
-      //       let transformValue = 0;
-      //       let transformUnit = '';
-      //       let transformTypeI = 0;
-
-      //       const aStyle = a.style;
-
-      //       let cType = 0;
-
-      //       const cl = c.length;
-
-      //       if (cl >= 8) {
-      //         // scale(1)
-      //         if (c.startsWith('scale') && c.charCodeAt(6) === 40 && c.charCodeAt(cl - 1) === 41) {
-      //           cType = 1;
-      //           let t = c.charCodeAt(5);
-      //           if (t === 88 || t === 120) cType = 1 | 4;
-      //           if (t === 89 || t === 121) cType = 1 | 8;
-      //         } else if (c.startsWith('translate') && c.charCodeAt(10) === 40 && c.charCodeAt(cl - 1) === 41) {
-      //           cType = 2;
-      //           let t = c.charCodeAt(9);
-      //           if (t === 88 || t === 120) cType = 2 | 4;
-      //           if (t === 89 || t === 121) cType = 2 | 8;
-      //         }
-      //         let w = 0;
-      //         if (w = (cType === 5) ? 1 : (cType === 9) ? 2 : 0) {
-      //           let p = c.substring(7, cl - 1);
-      //           let q = p.length >= 1 ? parseFloat(p) : NaN;
-      //           if (typeof q === 'number' && !isNaNx(q)) {
-      //             transformType = w === 1 ? 'scaleX' : 'scaleY';
-      //             transformValue = q;
-      //             transformUnit = '';
-      //             transformTypeI = 1;
-      //           } else {
-      //             cType = 256;
-      //           }
-      //         } else if (w = (cType === 6) ? 1 : (cType === 10) ? 2 : 0) {
-      //           if (c.endsWith('px)')) {
-      //             let p = c.substring(11, cl - 3);
-      //             let q = p.length >= 1 ? parseFloat(p) : NaN;
-      //             if (typeof q === 'number' && !isNaNx(q)) {
-      //               transformType = w === 1 ? 'translateX' : 'translateY';
-      //               transformValue = q;
-      //               transformUnit = 'px';
-      //               transformTypeI = 2;
-      //             } else if (p === 'NaN') {
-      //               return;
-      //             }
-      //           } else {
-      //             cType = 256;
-      //           }
-      //         } else if (cType > 0) {
-      //           cType = 256;
-      //         }
-      //       }
-
-
-      //       if (cType === 256) {
-      //         console.log('[yt-js-engine-tamer] zoTransform undefined', c);
-      //       }
-
-      //       if (transformTypeI === 1) {
-      //         const q = Math.round(transformValue * steppingScaleN) / steppingScaleN;
-      //         const vz = toFixed2(q, 3);
-      //         c = `${transformType}(${vz})`;
-      //         const cv = aStyle.transform;
-      //         if (c === cv) return;
-      //         aStyle.transform = c;
-      //       } else if (transformTypeI === 2) {
-      //         const q = transformValue;
-      //         const vz = toFixed2(q, 1);
-      //         c = `${transformType}(${vz}${transformUnit})`;
-      //         const cv = aStyle.transform;
-      //         if (c === cv) return;
-      //         aStyle.transform = c;
-      //       } else { // eg empty
-      //         const cv = aStyle.transform;
-      //         if (!c && !cv) return;
-      //         else if (c === cv) return;
-      //         aStyle.transform = c;
-      //       }
-
-      //     };
-
-      //     const elmTransformTemp = new WeakMap();
-      //     const elmPropTemps = {
-      //       'display': new WeakMap(),
-      //       'width': new WeakMap(),
-      //       'height': new WeakMap(),
-      //       'outlineWidth': new WeakMap(),
-      //       'position': new WeakMap(),
-      //       'padding': new WeakMap(),
-      //       "cssText": new WeakMap(),
-      //       "right": new WeakMap(),
-      //       "left": new WeakMap(),
-      //       "top": new WeakMap(),
-      //       "bottom": new WeakMap(),
-      //       "transitionDelay": new WeakMap(),
-      //       "marginLeft": new WeakMap(),
-      //       "marginTop": new WeakMap(),
-      //       "marginRight": new WeakMap(),
-      //       "marginBottom": new WeakMap(),
-      //     }
-
-      //     const ns5 = Symbol();
-      //     const nextModify = (a, c, m, f, immediate) => {
-      //       const a_ = a;
-      //       const m_ = m;
-      //       const noKey = !m_.has(a_);
-      //       if (immediate || noKey) {
-      //         m_.set(a_, ns5);
-      //         f(a_, c);
-      //         noKey && nextBrowserTick_(() => {
-      //           const d = m_.get(a_);
-      //           if (d === undefined) return;
-      //           m_.delete(a_);
-      //           if (d !== ns5) f(a_, d);
-      //         });
-      //       } else {
-      //         m_.set(a_, c);
-      //       }
-      //     };
-
-      //     const set66 = new Set();
-      //     const log77 = new Map();
-      //     // const set77 = new Set(['top', 'left', 'bottom', 'right']); // caption positioning - immediate change
-
-      //     const modifiedFn = function (a, b, c, immediateChange = false) { // arrow function does not have function.prototype
-
-      //       // console.log(140000, a, b, c);
-      //       if (typeof c === 'number' && typeof b === 'string' && a instanceof HTMLElement_) {
-      //         const num = c;
-      //         c = `${num}`;
-      //         if (c.length > 5) c = (num < 10 && num > -10) ? toFixed2(num, 3) : toFixed2(num, 1);
-      //       }
-
-      //       if (typeof b === 'string' && typeof c === 'string' && a instanceof HTMLElement_) {
-
-      //         let elmPropTemp = null;
-
-      //         if (b === "transform") {
-      //           // div.ytp-hover-progress.ytp-hover-progress-light
-      //           // div.ytp-play-progress.ytp-swatch-background-color
-
-      //           nextModify(a, c, elmTransformTemp, zoTransform, immediateChange);
-      //           return;
-
-      //         } else if (elmPropTemp = elmPropTemps[b]) {
-
-      //           // if (c.length > 5 && c.includes('.')) {
-      //           //   console.log(123213, c)
-      //           // }
-
-      //           const b_ = b;
-      //           nextModify(a, c, elmPropTemp, (a, c) => {
-      //             const style = a.style;
-      //             const cv = style[b_];
-      //             if (!cv && !c) return;
-      //             if (cv === c) return;
-      //             style[b_] = c;
-      //           }, immediateChange);
-      //           return;
-
-      //         } else if (b === "outline-width") {
-
-      //           const b_ = 'outlineWidth';
-      //           elmPropTemp = elmPropTemps[b_];
-      //           nextModify(a, c, elmPropTemp, (a, c) => {
-      //             const style = a.style;
-      //             const cv = style[b_];
-      //             if (!cv && !c) return;
-      //             if (cv === c) return;
-      //             style[b_] = c;
-      //           }, immediateChange);
-      //           return;
-
-      //         } else if (b === 'maxWidth' || b === 'maxHeight') {
-      //           // I think these can be directly assigned.
-
-      //           const b_ = b;
-      //           const style = a.style;
-      //           const cv = style[b_];
-      //           if (!cv && !c) return;
-      //           if (cv === c) return;
-      //           style[b_] = c;
-      //           return;
-
-      //         } else {
-      //           // if(immediate && elmPropTemps[b]){
-      //           //   console.log(5191, b)
-      //           // }
-      //           // caption-window
-      //           // margin-left max-height max-width font-family fill color font-size background white-space margin
-      //           // text-align background-color
-      //           // console.log(27304, a, b, c)
-      //           if (!set66.has(b)) {
-      //             set66.add(b);
-      //             nextBrowserTick_(() => {
-      //               if (!a.classList.contains('caption-window') && !a.classList.contains('ytp-caption-segment')) {
-      //                 console.log(27304, a, b, c)
-      //               }
-      //             })
-      //           }
-      //         }
-
-      //         attrUpdateFn.call(this, a, b, c);
-      //         return;
-      //       } else if (typeof (b || 0) === 'object') {
-
-      //         // this is to fix caption positioning
-      //         // const immediate = (a.id || 0).length > 14 && (('top' in b) || ('left' in b) || ('right' in b) || ('bottom' in b));
-      //         const immediate = (a.id || 0).length > 14;
-      //         for (const [k, v] of Object.entries(b)) {
-      //           modifiedFn.call(this, a, k, v, immediate);
-      //         }
-
-      //       } else {
-
-      //         // a = circle, b = stroke-dasharray, c= "1.8422857142857143 32"
-      //         // ytp-ad-timed-pie-countdown-inner
-
-      //         if (typeof b === 'string') {
-
-      //           let m = log77.get(b);
-      //           if (!m) {
-      //             m = [];
-      //             console.log('attrUpdateFn.debug.27304', m);
-      //             log77.set(b, m);
-      //           }
-      //           m.push([a, b, c]);
-
-      //         } else {
-      //           console.log('attrUpdateFn.debug.27306', a, b, c);
-      //         }
-
-      //         attrUpdateFn.call(this, a, b, c);
-      //         return;
-      //       }
-
-      //       // console.log(130000, a, b, c);
-
-      //     };
-      //     g[k] = modifiedFn;
-
-
-      //     /*
-
-      //         g.zo = function(a, b, c) {
-      //             if ("string" === typeof b)
-      //                 (b = yo(a, b)) && (a.style[b] = c);
-      //             else
-      //                 for (var d in b) {
-      //                     c = a;
-      //                     var e = b[d]
-      //                       , f = yo(c, d);
-      //                     f && (c.style[f] = e)
-      //                 }
-      //         }
-
-
-      //     */
-
-
-      //   }
-      // }
 
       if (fOption & 4) {
         const keyuG = PERF_471489_ ? getuG(_yt_player) : null;
@@ -10797,6 +10988,8 @@
 
       if (fOption & 8) {
 
+        // patch CSS assignment
+
         /*
 
           g.JL = function(y, X, l) {
@@ -10811,21 +11004,42 @@
 
         let arr = [];
 
-        for (const [k, v] of Object.entries(_yt_player)) {
+        const wElm = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+
+        ;
+        for (const k of Reflect.ownKeys(_yt_player)) {
+          const v = Object.getOwnPropertyDescriptor(_yt_player, k).value;
 
           if (
-            typeof v === 'function' && v.length === 3 && k.length < 3
+            typeof v === 'function' && v.length === 3 && k.length <= 3
           ) {
             const vt = `${v}`;
             if (vt.length < 94 && vt.length > 74 && vt.includes("string") && vt.includes("typeof ") && vt.includes(" in ")) {
-              arr.push(k);
+
+              let s = `s_${Math.random()}`;
+              let key01 = `${s}_key01`;
+              let v01 = `${s}_v01`;
+              let key02 = `${s}_key02`;
+              let v02 = `${s}_v02`;
+              let key03 = `${s}_key03`;
+              let v03 = `${s}_v03`;
+              try {
+                v(wElm, key01, v01);
+                v(wElm, { [key02]: v02, [key03]: v03 }, { valueOf() { throw new Error("INVALID") } });
+              } catch (e) { }
+
+              if (wElm.style[key01] === v01 && wElm.style[key02] === v02 && wElm.style[key03] === v03) {
+                arr.push(k);
+              }
+
             }
           }
 
         }
 
+
         // https://www.youtube.com/s/player/8456c9de/player_es6.vflset/ja_JP/base.js
-        console.log(`[yt-js-engine-tamer] (key-extraction) [JL]`, arr);
+        console.log(`[yt-js-engine-tamer] (KeXt.004) [JL]`, arr);
         if (arr.length !== 1) {
           console.warn("[yt-js-engine-tamer]", "Code Difference in g.JL");
         } else {
@@ -10921,9 +11135,9 @@
             } else if (typeof b === "object") {
               for (const t in b) {
                 if (t === "transform") {
-                  r[1] = u[t];
+                  r[1] = b[t];
                   u(a, t, r, 0);
-                  u[t] = r[1];
+                  b[t] = r[1];
                 } else {
                   r[0] = 2;
                 }
@@ -10961,6 +11175,101 @@
 
     })();
 
+    (FIX_PLAYER_ANNOTATION_LEAKAGE || FIX_PLAYER_WATERMARK_MISSING) && !isChatRoomURL && (async () => {
+      // YouTube: each annotation calls K.addEventListener("crn_annotations_module", ...) and K.addEventListener("crx_annotations_module", ...) in constructor
+      // The cards call K.addEventListener("videodatachange", this.xx.bind(this)) as well.
+      // annotations_module.unload() destroys all annotations. But the listeners are not removed.
+
+      const _yt_player = await _yt_player_observable.obtain();
+      if (!_yt_player || typeof _yt_player !== 'object') return;
+
+      let moduleProto = null; // class { load() { this.loaded = true } unload() { this.loaded = false } create() getOptions() }
+      for (const k of Reflect.ownKeys(_yt_player)) {
+        const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
+        const p = typeof v === 'function' ? v.prototype : null;
+        if (p && ['load', 'unload', 'create', 'getOptions'].every(e => typeof (Object.getOwnPropertyDescriptor(p, e) || 0).value === 'function')) {
+          moduleProto = p;
+          break;
+        }
+      }
+      if (!moduleProto) {
+        console.warn('[yt-js-engine-tamer] FIX_PLAYER_ANNOTATION_LEAKAGE & FIX_PLAYER_WATERMARK_MISSING: player module class is not found');
+        return;
+      }
+
+      const listenersOfPlayer = new WeakMap();
+      const checkedProtos = new WeakMap(); // proto -> is annotations_module
+
+      const recordListeners = (player) => {
+        const records = [];
+        const addEventListener = player.addEventListener;
+        player.addEventListener = function (type, fn) {
+          if (type === 'crn_annotations_module' || type === 'crx_annotations_module') {
+            records.push([type, fn]);
+          } else if (type === 'videodatachange' && typeof fn === 'function' && fn.name.startsWith('bound ')) {
+            records.push([type, fn]);
+          }
+          return reflectApply(addEventListener, this, arguments);
+        };
+        listenersOfPlayer.set(player, records);
+      };
+
+      const fixUnload = (proto) => {
+        const unload = proto.unload;
+        proto.unload = function () {
+          const player = this.player;
+          let cards = null;
+          for (const v of Object.values(this)) {
+            if (v && typeof v === 'object' && v.cards instanceof Array && v.element && v.context) cards = v;
+          }
+          const r = reflectApply(unload, this, arguments);
+          const records = listenersOfPlayer.get(player);
+          if (records) {
+            for (const [type, fn] of records.splice(0)) {
+              // other "videodatachange" listeners are not related to the cards
+              if (type === 'videodatachange' && !(cards && objectHasOwn(Object.getPrototypeOf(cards), fn.name.substring(6)))) continue;
+              player.removeEventListener(type, fn);
+            }
+          }
+          return r;
+        };
+      };
+
+      // YouTube: annotations_module can be created by the cards only, before `annotations` of the video is received.
+      // load() is not called again when `annotations` is received.
+      const watchAnnotations = (module) => {
+        const player = module.player;
+        if (typeof player.getPlayerResponse !== 'function') return;
+        const videoId = (player.getVideoData() || 0).videoId;
+        if (!videoId || (player.getPlayerResponse() || 0).annotations) return;
+        const onVideoDataChange = () => {
+          const isCurrent = module.loaded && (player.getVideoData() || 0).videoId === videoId;
+          if (isCurrent && !(player.getPlayerResponse() || 0).annotations) return;
+          player.removeEventListener('videodatachange', onVideoDataChange);
+          if (isCurrent) {
+            module.unload();
+            module.load();
+          }
+        };
+        player.addEventListener('videodatachange', onVideoDataChange);
+      };
+
+      const load = moduleProto.load;
+      moduleProto.load = function () {
+        const proto = Object.getPrototypeOf(this);
+        if (!checkedProtos.has(proto)) {
+          const isAnnotation = objectHasOwn(proto, 'unload') && `${proto.unload}`.includes('"annotations_module"');
+          checkedProtos.set(proto, isAnnotation);
+          if (isAnnotation && FIX_PLAYER_ANNOTATION_LEAKAGE) fixUnload(proto);
+        }
+        if (checkedProtos.get(proto)) {
+          if (FIX_PLAYER_ANNOTATION_LEAKAGE && !listenersOfPlayer.has(this.player)) recordListeners(this.player);
+          if (FIX_PLAYER_WATERMARK_MISSING) watchAnnotations(this);
+        }
+        return reflectApply(load, this, arguments);
+      };
+    })();
+
     FIX_yt_player && !isChatRoomURL && (async () => {
       // timer scheduling
 
@@ -10979,97 +11288,76 @@
       if (typeof gk !== 'function') return;
       const gkp = gk.prototype;
 
+      /*
+
+        // e03ac44d @ 2026.12.30 - the executor is no longer a method
+
+        g.Zu = function(a, b, c) {
+            g.io.call(this);
+            this.B = a;
+            this.jl = b || 0;
+            this.C = c;
+            this.D = () => bra(this)
+        }
+        bra = function(a) {
+            a.A = 0;
+            a.B && a.B.call(a.C)
+        }
+
+      */
+
+      // Find the properties by their values in a dummy timer. Property names are different in every build.
       const extractKeysZqQu = () => {
-
-
-        let _keyeC = '';
-        try {
-          gkp.stop.call(new Proxy({
-            isActive: () => { }
-          }, {
-            set(target, prop, value) {
-              if (value === 0) _keyeC = prop;
-              return true;
-            }
-          }));
-        } catch (e) { }
-        if (!_keyeC) return;
-        const keyeC = _keyeC;
-
-        let keyC = ''; // this.C = this.ST.bind(this)
-        let keyhj = ''; // 1000ms
-        try {
-          gkp.start.call(new Proxy({
-            stop: () => { },
-            [keyeC]: 0,
-          }, {
-            get(target, prop) {
-              if (prop in target) return target[prop];
-              if (!keyC) {
-                keyC = prop;
-                return null; // throw error
-              }
-              else if (!keyhj) {
-                keyhj = prop;
-              }
-
-            }
-          }));
-        } catch (e) {
-          if (!keyC || !keyhj) {
-            console.log(e)
-          }
+        const fn = () => { };
+        const obj = {};
+        const ms = 86400000.5;
+        const keys = { keyeC: '', keyC: '', keyhj: '', keyST: '', keyj: '', keyB: '', keyxa: '' };
+        const dummy = new gk(fn, ms, obj);
+        for (const k of Object.keys(dummy)) {
+          const v = dummy[k];
+          if (v === fn) keys.keyj = k;
+          else if (v === obj) keys.keyB = k;
+          else if (v === ms) keys.keyhj = k;
+          else if (typeof v === 'function') keys.keyC = keys.keyC ? '?' : k;
         }
-
-        if (!keyC || !keyhj) return;
-        let keyST = '';
-        let keyj = '';
-        let keyB = '';
-        let keyxa = '';
-
-        const possibleKs = new Set();
-
-        for (const [k, v] of Object.entries(gkp)) {
-          if (k === 'stop' || k === 'start' || k === 'isActive' || k === 'constructor' || k === keyeC || k === keyC || k === keyhj) {
-            continue;
-          }
-          if (typeof v === 'function') {
-            const m = /this\.(\w+)\.call\(this\.(\w+)\)/.exec(v + '');
-            if (m) {
-              keyST = k;
-              keyj = m[1];
-              keyB = m[2];
-            } else {
-              possibleKs.add(k);
-            }
-          }
+        const before = { ...dummy };
+        dummy.start();
+        const active = dummy.isActive();
+        for (const k of Object.keys(dummy)) {
+          if (typeof dummy[k] === 'number' && dummy[k] !== before[k]) keys.keyeC = keys.keyeC ? '?' : k;
         }
+        dummy.stop();
+        if (active !== true || dummy.isActive() !== false || dummy[keys.keyeC] !== 0) keys.keyeC = '';
 
-        if (!keyST || !keyj || !keyB) return;
-
-        for (const k of possibleKs) {
-          if (k === keyST || k === keyj || k === keyB) {
-            continue;
-          }
-          const v = gkp[k];
-          if (typeof v === 'function' && (v + '').includes(`this.stop();delete this.${keyj};delete this.${keyB}`)) {
-            keyxa = k;
-          }
+        for (const k of Object.getOwnPropertyNames(gkp)) {
+          if (k === 'stop' || k === 'start' || k === 'isActive' || k === 'constructor' || typeof gkp[k] !== 'function') continue;
+          const vt = `${gkp[k]}`;
+          if (vt.includes(`this.${keys.keyj}.call(this.${keys.keyB})`)) keys.keyST = k;
+          else if (vt.includes(`delete this.${keys.keyj}`)) keys.keyxa = k;
         }
+        return keys;
+      };
 
-        return [keyeC, keyC, keyhj, keyST, keyj, keyB, keyxa];
-
+      let keys = null;
+      try {
+        keys = extractKeysZqQu();
+      } catch (e) {
+        console.warn(e);
       }
 
-      const keys = extractKeysZqQu();
-      if (!keys || !keys.length) return;
-      const [keyeC, keyC, keyhj, keyST, keyj, keyB, keyxa] = keys; // [timerId, binded executorFn, 1000ms, executorFn, dataJ, objectB, disposeFn]
+      // [timerId, binded executorFn, 1000ms, executorFn, dataJ, objectB, disposeFn]
+      const { keyeC, keyC, keyhj, keyST, keyj, keyB, keyxa } = keys || {};
 
-      if (!keyeC || !keyC || !keyhj || !keyST || !keyj || !keyB || !keyxa) return;
+      // keyST and keyxa are optional
+      if (!keyeC || !keyC || !keyhj || !keyj || !keyB || keyeC === '?' || keyC === '?') {
+        reportYtEngine(`0xDA30: player timer g.${k} is not hooked; ${JSON.stringify(keys)}`, gk, gkp.start, gkp.stop);
+        return;
+      }
 
       let disposeKeys = null;
 
-      gkp[keyxa] = function () {
+      const dispose = keyxa ? gkp[keyxa] : null;
+      if (dispose) gkp[keyxa] = function () {
         // dispose
         if (!disposeKeys) {
           disposeKeys = Object.getOwnPropertyNames(this).filter(key => {
@@ -11082,30 +11370,30 @@
         }
         for (const key of disposeKeys) {
           const v = this[key];
-          if ((v || 0).length >= 1) v.length = 0; // function (){if(this.fn)for(;this.fn.length;)this.fn.shift()()}
+          if ((v || 0).length >= 1) return reflectApply(dispose, this, []); // dispose callbacks: function (){if(this.fn)for(;this.fn.length;)this.fn.shift()()}
         }
-        if (this[keyeC] > 0) this.stop();
+        if (this[keyeC]) this.stop();
         this[keyj] = null;
         this[keyB] = null;
       };
 
       gkp.start = function (a) {
-        if (this[keyeC] > 0) this.stop();
+        if (this[keyeC]) this.stop();
         const delay = void 0 !== a ? a : this[keyhj];
-        this[keyeC] = window.setTimeout(this[keyC], delay);
+        this[keyeC] = delay > 2147483647 ? -1 : window.setTimeout(this[keyC], delay || 0); // -1: never fire (same as YouTube)
       };
       gkp.stop = function () {
-        if (this[keyeC] > 0) {
+        if (this[keyeC]) {
           window.clearTimeout(this[keyeC]);
           this[keyeC] = 0;
         }
       };
 
       gkp.isActive = function () {
-        return this[keyeC] > 0;
+        return !!this[keyeC];
       };
 
-      gkp[keyST] = function () {
+      if (keyST) gkp[keyST] = function () {
         this.stop(); // this[keyeC] = 0;
         const fn = this[keyj];
         const obj = this[keyB];
@@ -11118,10 +11406,9 @@
           }
         }
         if (!skip) {
-          fn.call(obj);
+          reflectApply(fn, obj, []);
         }
       };
-
 
 
 
@@ -11160,6 +11447,94 @@
 
 
     })();
+
+    /** 
+     * 
+     * AdGuard Adblocker Function Call/Apply Issue
+     * 
+     * 
+     * 
+     * 
+(()=>{
+        try {
+            const e = "done";
+            if (Window.prototype.toString.af468cefec0552b8b5bf95042e3b10c0 === e) return;
+            (()=>{
+                const e = Function.prototype.call;
+                let t = !1, o = !1, n1 = !1;
+                const c = {
+                    apply: (c, r, a)=>{
+                        const i1 = a[0];
+                        if ((i1 === null || i1 === void 0 ? void 0 : i1.requestNumber) && (i1 === null || i1 === void 0 ? void 0 : i1.snapshot)) try {
+                            o = ((e, t = 5)=>{
+                                if ("object" != typeof e || null === e) return !1;
+                                const o = new Array(1e3);
+                                let c = 0;
+                                const r = new WeakSet;
+                                for(o[c++] = {
+                                    obj: e,
+                                    depth: 0
+                                }; c > 0 && !n1;){
+                                    const { obj: a, depth: i1 } = o[--c];
+                                    if (i1 > t || "object" != typeof a || null === a || r.has(a)) continue;
+                                    let l;
+                                    r.add(a);
+                                    try {
+                                        l = Object.hasOwn(a, "backoffTimeMs");
+                                    } catch (e) {}
+                                    if (l) return void 0 !== a.backoffTimeMs || (n1 = !0, !1);
+                                    for(const t in a)if (Object.hasOwn(a, t)) {
+                                        let n1;
+                                        try {
+                                            n1 = a[t];
+                                        } catch (e) {}
+                                        null !== n1 && "object" == typeof n1 && !r.has(n1) && c < o.length && (o[c++] = {
+                                            obj: n1,
+                                            depth: i1 + 1
+                                        });
+                                    }
+                                }
+                                return !1;
+                            })(i1), t = !0, (o || n1) && (Function.prototype.call = e);
+                        } catch (e) {}
+                        return reflectApply(c, r, a);
+                    }
+                };
+                window.Function.prototype.call = new Proxy(window.Function.prototype.call, c);
+                window.addEventListener("DOMContentLoaded", async ()=>{
+                    if (Function.prototype.call = e, !o && t) return;
+                    const n1 = window.location.search, c = new URLSearchParams(n1).get("v");
+                    if (!c) return;
+                    const r = await (a = "#movie_player", new Promise((e)=>{
+                        0;
+                        const t = Date.now() + 1e4, o = ()=>{
+                            const n1 = document.querySelector(a);
+                            n1 ? e(n1) : Date.now() > t ? e(null) : setTimeout(o, 200);
+                        };
+                        o();
+                    }));
+                    var a;
+                    if (!r) return;
+                    var _get;
+                    const i1 = (_get = new URLSearchParams(n1).get("t")) !== null && _get !== void 0 ? _get : "0", l = parseInt(i1, 10);
+                    if ("function" == typeof r.loadVideoById) try {
+                        r.loadVideoById(c, l);
+                    } catch (e) {}
+                });
+            })();
+            Object.defineProperty(Window.prototype.toString, "af468cefec0552b8b5bf95042e3b10c0", {
+                value: e,
+                enumerable: !1,
+                writable: !1,
+                configurable: !1
+            });
+        } catch (e) {
+            console.error('Error executing AG js rule with uniqueId "af468cefec0552b8b5bf95042e3b10c0" due to: ' + e);
+        }
+    })()
+
+     * 
+     */
 
     FIX_Animation_n_timeline && (async () => {
 
@@ -11220,8 +11595,11 @@
             return this;
 
           };
-
-          _updateAnimationsPromises.call({});
+          try {
+            reflectApply(_updateAnimationsPromises, {}, []);
+          } catch (e) {
+            console.warn(e);
+          }
 
           Array.prototype.filter = p;
 
@@ -11244,13 +11622,6 @@
         // console.log('originalAnimationsWithPromises', originalAnimationsWithPromises)
 
         aniProto._updatePromises31 = aniProto._updatePromises;
-
-        /*
-        aniProto._updatePromises = function(){
-          console.log('eff',this._oldPlayState, this.playState)
-          return this._updatePromises31.apply(this, arguments)
-        }
-        */
 
         aniProto._updatePromises = function () {
           var oldPlayState = this._oldPlayState;
@@ -11311,41 +11682,23 @@
 
 
         const looperMethodN = () => {
+          const CSS_TEXT = `
+            @keyframes aF1{0%{order:0}100%{order:1}}
+            #a-f[id]{
+              visibility:collapse!important;position:fixed!important;display:block!important;top:-100px!important;
+              left:-100px!important;margin:0!important;padding:0!important;outline:0!important;border:0!important;
+              z-index:-1!important;width:0!important;height:0!important;contain:strict!important;pointer-events:none!important;
+              animation:1ms steps(2,jump-none) 0ms infinite alternate forwards running aF1!important
+            }
+          `;
 
-          const acs = document.createElement('a-f');
+          const acs = document.createElementNS('http://www.w3.org/2000/svg', 'axxframe');
           acs.id = 'a-f';
 
-          if (!document.getElementById('afscript')) {
-            const style = document.createElement('style');
-            style.id = 'afscript';
-            style.textContent = `
-              @keyFrames aF1 {
-                0% {
-                  order: 0;
-                }
-                100% {
-                  order: 1;
-                }
-              }
-              #a-f[id] {
-                visibility: collapse !important;
-                position: fixed !important;
-                display: block !important;
-                top: -100px !important;
-                left: -100px !important;
-                margin:0 !important;
-                padding:0 !important;
-                outline:0 !important;
-                border:0 !important;
-                z-index:-1 !important;
-                width: 0px !important;
-                height: 0px !important;
-                contain: strict !important;
-                pointer-events: none !important;
-                animation: 1ms steps(2, jump-none) 0ms infinite alternate forwards running aF1 !important;
-              }
-            `;
-            (document.head || document.documentElement).appendChild(style);
+          if (!document.getElementById('a-f')) {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(CSS_TEXT);
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
           }
 
           document.documentElement.insertBefore(acs, document.documentElement.firstChild);
@@ -11396,16 +11749,19 @@
 
         const animationsWithPromisesMap = new Set(originalAnimationsWithPromises);
         originalAnimationsWithPromises.length = 0;
-        originalAnimationsWithPromises.push = null;
-        originalAnimationsWithPromises.splice = null;
-        originalAnimationsWithPromises.slice = null;
-        originalAnimationsWithPromises.indexOf = null;
-        originalAnimationsWithPromises.unshift = null;
-        originalAnimationsWithPromises.shift = null;
-        originalAnimationsWithPromises.pop = null;
-        originalAnimationsWithPromises.filter = null;
-        originalAnimationsWithPromises.forEach = null;
-        originalAnimationsWithPromises.map = null;
+        const throwErrFn = function (...args) {
+          throw new Error("Error: " + JSON.stringify(args));
+        };
+        originalAnimationsWithPromises.push = throwErrFn;
+        originalAnimationsWithPromises.splice = throwErrFn;
+        originalAnimationsWithPromises.slice = throwErrFn;
+        originalAnimationsWithPromises.indexOf = throwErrFn;
+        originalAnimationsWithPromises.unshift = throwErrFn;
+        originalAnimationsWithPromises.shift = throwErrFn;
+        originalAnimationsWithPromises.pop = throwErrFn;
+        originalAnimationsWithPromises.filter = throwErrFn;
+        originalAnimationsWithPromises.forEach = throwErrFn;
+        originalAnimationsWithPromises.map = throwErrFn;
 
 
         const _updateAnimationsPromises = () => {
@@ -11438,8 +11794,7 @@
         });
 
 
-        let pdFinished = Object.getOwnPropertyDescriptor(aniProto, 'finished');
-        aniProto.__finished_native_get__ = pdFinished.get;
+        const pdFinished = Object.getOwnPropertyDescriptor(aniProto, 'finished') || 0;
         if (typeof pdFinished.get === 'function' && !pdFinished.set && pdFinished.configurable === true && pdFinished.enumerable === true) {
 
 
@@ -11451,10 +11806,9 @@
                     resolve(this)
                   };
                   this._rejectFinishedPromise = function () {
-                    reject({
-                      type: DOMException.ABORT_ERR,
-                      name: "AbortError"
-                    })
+                    const error = new DOMException('The operation was aborted.', 'AbortError');
+                    error.type = DOMException.ABORT_ERR;
+                    reject(error);
                   };
                 }),
                 "finished" == this.playState && this._resolveFinishedPromise());
@@ -11469,8 +11823,7 @@
 
 
 
-        let pdReady = Object.getOwnPropertyDescriptor(aniProto, 'ready');
-        aniProto.__ready_native_get__ = pdReady.get;
+        let pdReady = Object.getOwnPropertyDescriptor(aniProto, 'ready') || 0;
         if (typeof pdReady.get === 'function' && !pdReady.set && pdReady.configurable === true && pdReady.enumerable === true) {
 
           Object.defineProperty(aniProto, 'ready', {
@@ -11481,10 +11834,9 @@
                     resolve(this)
                   };
                   this._rejectReadyPromise = function () {
-                    reject({
-                      type: DOMException.ABORT_ERR,
-                      name: "AbortError"
-                    })
+                    const error = new DOMException('The operation was aborted.', 'AbortError');
+                    error.type = DOMException.ABORT_ERR;
+                    reject(error);
                   };
                 }),
                 "pending" !== this.playState && this._resolveReadyPromise());
@@ -11651,6 +12003,7 @@
               } while (--n > 0)
             }
           }
+          return this;
         }
 
         removeAdd(key) {
@@ -11705,10 +12058,7 @@
       function copyPreviousContiuationToIgnored374(toClearRecorded) {
 
 
-        // [VN fork] mfvContinuationRecorded is a Set of continuation strings: upstream read
-        // `.length` (always undefined, so the whole function was dead) and destructured each
-        // string as a pair, which would have recorded its first two characters instead.
-        if (FIX_CONTINUATION_IGNORE_COPY && mfvContinuationRecorded.size > 0) {
+        if (mfvContinuationRecorded.size > 0) {
           for (const e of mfvContinuationRecorded) {
             mfyContinuationIgnored.removeAdd(e);
           }
@@ -11969,6 +12319,16 @@
 
       });
 
+      const extraArguments322 = (a, b, c) => {
+        let is = (a || 0).is;
+        let videoId = ((b || 0).updatedMetadataEndpoint || 0).videoId;
+        let continuation = (c || 0).continuation;
+        if (typeof is !== 'string') is = null;
+        if (typeof videoId !== 'string') videoId = null;
+        if (typeof continuation !== 'string') continuation = null;
+        return { is, videoId, continuation };
+      };
+
       FIX_avoid_incorrect_video_meta_bool && promiseForYtActionCalled.then((ytAppDom) => {
         let dummy;
         let cProto;
@@ -11993,16 +12353,6 @@
           //   }
           //   return this.handleServiceRequest717_(a,b,c,d);
           // }
-
-          const extraArguments322 = (a, b, c) => {
-            let is = (a || 0).is;
-            let videoId = ((b || 0).updatedMetadataEndpoint || 0).videoId;
-            let continuation = (c || 0).continuation;
-            if (typeof is !== 'string') is = null;
-            if (typeof videoId !== 'string') videoId = null;
-            if (typeof continuation !== 'string') continuation = null;
-            return { is, videoId, continuation };
-          };
 
           cProto.sendServiceAjax717_ = cProto.sendServiceAjax_;
           cProto.sendServiceAjax_ = function (a, b, c, d) {
@@ -12232,6 +12582,54 @@
         dummy = document.createElement('ytd-expander');
         cProto = insp(dummy).constructor.prototype;
 
+        /*
+
+          // 0.99.50 @ 2026.10.08
+        
+          _.e.initChildrenObserver = function() {
+              var U = this;
+              this.observer = new MutationObserver(function() {
+                  U.childrenChanged()
+              }
+              );
+              this.recomputeOnResize && window.ResizeObserver && (this.resizeThrottle = new _.mu(this.childrenChanged,50,this),
+              this.resizeObserver = new ResizeObserver(function() {
+                  var c;
+                  (c = U.resizeThrottle) == null || c.fire()
+              }
+              ),
+              this.resizeObserver.observe(this.content));
+              this.observer.observe(this.content, {
+                  subtree: !0,
+                  childList: !0,
+                  attributes: !0,
+                  characterData: !0
+              });
+              this.childrenChanged()
+          }
+          ;
+
+          // 0.63.31 @ 2026.10.08
+
+          _.e.childrenChanged = function() {
+              var U = this
+                , c = _.UC(function() {
+                  return U.alwaysToggleable
+              })
+                , v = _.UC(function() {
+                  return U.canToggleJobId
+              });
+              c ? this.canToggle = c : v || (this.canToggleJobId = window.requestAnimationFrame(function() {
+                  j2(function() {
+                      U.canToggleJobId = 0;
+                      U.calculateCanCollapse()
+                  })
+              }))
+          }
+          ;
+
+        */
+
         if (fnIntegrity(cProto.initChildrenObserver, '0.48.21') && fnIntegrity(cProto.childrenChanged, '0.40.22')) {
 
           cProto.initChildrenObserver14 = cProto.initChildrenObserver;
@@ -12267,6 +12665,9 @@
           // console.log(cProto.initChildrenObserver)
           console.debug('ytd-expander-fix-childrenChanged');
 
+        } else {
+          assertor(() => fnIntegrity(cProto.initChildrenObserver, '0.48.21'));
+          assertor(() => fnIntegrity(cProto.childrenChanged, '0.40.22'));
         }
 
       });
@@ -12306,6 +12707,8 @@
 
           // console.log(cProto.animate)
 
+        } else {
+          assertor(() => fnIntegrity(cProto.animate, '0.74.5'));
         }
 
       });
@@ -12317,7 +12720,7 @@
             xsetTimeout.m511 = 2;
             xsetTimeout.m568 = f;
           } else {
-            return setTimeout.apply(window, arguments)
+            return reflectApply(setTimeout, window, arguments)
           }
 
         }
@@ -12356,7 +12759,7 @@
           } else if (h.includes("requestAninmationFrameResolver")) {
             foregroundPromiseFn().then(f);
           } else {
-            return requestAnimationFrame.apply(window, arguments);
+            return reflectApply(requestAnimationFrame, window, arguments);
           }
         }
 
@@ -12371,7 +12774,12 @@
           const { requestAnimationFrame, setTimeout } = window;
           window.requestAnimationFrame = xrequestAnimationFrame;
           window.setTimeout = xsetTimeout;
-          let r = this.doIdomRender13(...arguments);
+          let r;
+          try {
+            r = this.doIdomRender13(...arguments);
+          } catch (e) {
+            // ignored
+          }
           window.requestAnimationFrame = requestAnimationFrame;
           window.setTimeout = setTimeout;
           busy = false;
@@ -12387,6 +12795,7 @@
             dummy = document.createElement(ytTag);
             cProto = insp(dummy).constructor.prototype;
 
+            if (typeof cProto.doIdomRender !== 'function') return; // removed in YouTube engine 2026.12
             cProto.doIdomRender13 = cProto.doIdomRender;
             cProto.doIdomRender = doIdomRender;
 
@@ -12544,11 +12953,12 @@
           const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
           if (config && config.EXPERIMENT_FLAGS) {
             config.EXPERIMENT_FLAGS.web_video_companion_modern_transcript = false;
+            console.log('[yt-js-engine-tamer] web_video_companion_modern_transcript fix applied');
             return true;
           }
         }).obtain();
-        let collection = document.getElementsByTagName("ytd-button-renderer");
-        let ow = new WeakSet();
+        const collection = document.getElementsByTagName("ytd-button-renderer");
+        const ow = new WeakSet();
         const loopSet = (o, parents) => {
           if (!o || typeof o !== "object") return;
           if (ow.has(o)) return;
