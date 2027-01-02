@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         MPV-M3U8 Video Detector and Downloader
 // @name:en      MPV-M3U8 Video Detector and Downloader
-// @version      1.9.1
-// @description     Detect m3u8/DASH playlists, Media Source streams and plain videos on any page. Detected links show up in a draggable panel: click a link to copy it, MPV to play it with the page as Referer, or the arrow to download.
-// @description:vi  Nhận diện HLS, DASH, Media Source và video. Sao chép liên kết, mở bằng MPV hoặc tải video từ bảng nổi.
+// @version      1.10.0
+// @description     Detect m3u8/DASH playlists, Media Source streams and plain videos on any page. Detected links show up in a draggable panel: click a link to copy it, MPV to play it with the page as Referer, or the arrow to download it with yt-dlp. The menu can turn it off per site.
+// @description:vi  Nhận diện HLS, DASH, Media Source và video. Sao chép liên kết, mở bằng MPV hoặc tải bằng yt-dlp từ bảng nổi. Tắt được theo từng trang.
 // @icon         https://tools.thatwind.com/favicon.png
 // @author       -
 // @namespace    https://tools.thatwind.com/
@@ -25,6 +25,8 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        GM_download
+// @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
 // @run-at       document-start
 // ==/UserScript==
 
@@ -206,6 +208,70 @@
         return;
     }
 
+    const vi = typeof navigator !== "undefined" && navigator.language?.startsWith("vi");
+    const t = (en, vn) => vi ? vn : en;
+
+    // Sites the user switched this script off on. Read synchronously, because the
+    // hooks below have to be in place before the page's first request; a manager
+    // with only the async GM.getValue therefore goes without the switch.
+    const DISABLED_KEY = "disabled-sites";
+    const canDisable = typeof GM_getValue === "function" && typeof GM_registerMenuCommand === "function";
+
+    function disabledSites() {
+        try {
+            const sites = JSON.parse(GM_getValue(DISABLED_KEY, "[]"));
+            return Array.isArray(sites) ? sites : [];
+        } catch {
+            return [];
+        }
+    }
+
+    // The site in the address bar. A player frame usually sits on another host, and
+    // has to go quiet together with the page that embeds it.
+    function siteHost() {
+        if (window === window.top) return location.hostname;
+        try {
+            const ancestors = location.ancestorOrigins;
+            return new URL(ancestors?.length ? ancestors[ancestors.length - 1] : document.referrer).hostname;
+        } catch {
+            return location.hostname;
+        }
+    }
+
+    // Which downloader an HLS playlist goes to: yt-dlp through the mpv:// handler, or
+    // the tools.thatwind.com page, which needs no handler but is told the stream and
+    // the page it came from.
+    const DOWNLOADER_KEY = "downloader";
+    let onSiteToggle = () => {};
+
+    (function setUpMenu() {
+        if (!canDisable || window !== window.top) return;
+        const ids = [];
+        function refresh() {
+            if (ids.length && typeof GM_unregisterMenuCommand !== "function") return;
+            for (const id of ids.splice(0)) GM_unregisterMenuCommand(id);
+            const host = location.hostname;
+            const off = disabledSites().includes(host);
+            const web = GM_getValue(DOWNLOADER_KEY, "ytdlp") === "web";
+            ids.push(GM_registerMenuCommand((off ? t("Turn on for ", "Bật lại trên ") : t("Turn off for ", "Tắt trên ")) + host, () => {
+                // Read again: another tab may have changed the list since.
+                const sites = disabledSites();
+                const disable = !sites.includes(host);
+                GM_setValue(DISABLED_KEY, JSON.stringify(disable ? [...sites, host] : sites.filter(site => site !== host)));
+                onSiteToggle(disable);
+                mgmapi.message(t("Reload the page to apply this everywhere on it.", "Tải lại trang để áp dụng hoàn toàn."), 3000);
+                refresh();
+            }));
+            ids.push(GM_registerMenuCommand(t("Download HLS with: ", "Tải HLS bằng: ") + (web ? "tools.thatwind.com" : "yt-dlp"), () => {
+                GM_setValue(DOWNLOADER_KEY, GM_getValue(DOWNLOADER_KEY, "ytdlp") === "web" ? "ytdlp" : "web");
+                refresh();
+            }));
+        }
+        refresh();
+    })();
+
+    if (canDisable && disabledSites().some(site => site === siteHost() || site === location.hostname)) return;
+
     // iframe 信息交流
     // 目前只用于获取顶部标题
     // iframe messaging, used only to read the top frame's title.
@@ -262,6 +328,7 @@
 
     const MAX_ROWS = 100;
     const rows = new Map();
+    let disabled = false;
 
     // A page can stay open for hours — a live stream rotating its playlist urls,
     // an SPA swapping players — so nothing keyed by url may grow without end.
@@ -426,11 +493,27 @@
 
     // Same shape Handlers Helper builds, so the existing protocol handler applies:
     // mpv://<app>/<url>/?referer=<page>. Without the referer most CDNs answer 403,
-    // which is why a bare link pasted into mpv plays nothing.
-    function mpvUrl(mediaUrl) {
+    // which is why a bare link pasted into mpv plays nothing. The title names the
+    // downloaded file, since many playlists are just called index.m3u8.
+    function handlerUrl(app, mediaUrl, title) {
         // A Referer never carries the fragment.
         const referer = location.href.replace(/#.*$/, "");
-        return `mpv://play/${b64url(safeUrl(mediaUrl))}/?referer=${b64url(safeUrl(referer))}`;
+        return `mpv://${app}/${b64url(safeUrl(mediaUrl))}/?referer=${b64url(safeUrl(referer))}` +
+            (title ? `&title=${b64url(title)}` : "");
+    }
+
+    function downloadPage(pageUrl) {
+        // yt-dlp reads the title off the page itself.
+        location.href = handlerUrl("ytdl", pageUrl);
+    }
+
+    async function downloadStream(url, kind) {
+        const title = await getTopTitle();
+        if (kind === "m3u8" && await mgmapi.getValue(DOWNLOADER_KEY, "ytdlp") === "web") {
+            mgmapi.openInTab(downloaderUrl(url, title));
+        } else {
+            location.href = handlerUrl("ytdl", url, title);
+        }
     }
 
     // The frame url is only worth listing once this frame turns out to hold media,
@@ -439,13 +522,12 @@
     function listIframeOnce() {
         if (iframeListed || window.top === window.self) return;
         iframeListed = true;
+        const pageUrl = location.href;
         showVideo({
             type: "iframe",
-            url: new URL(location.href),
+            url: new URL(pageUrl),
             duration: "unknown",
-            async download() {
-                mgmapi.openInTab(downloaderUrl(location.href, await getTopTitle()));
-            }
+            download: () => downloadPage(pageUrl)
         });
     }
 
@@ -461,6 +543,11 @@
     const shadowDOM = rootDiv.attachShadow({ mode: 'open' });
     const wrapper = document.createElement("div");
     shadowDOM.appendChild(wrapper);
+
+    onSiteToggle = (disable) => {
+        disabled = disable;
+        rootDiv.style.display = disable || !rows.size ? "none" : "block";
+    };
 
     // 指示器 / counter badge
     const bar = document.createElement("div");
@@ -898,9 +985,9 @@
 
     // A blob url on a <video> is worth a row only when it stands for a
     // MediaSource: an ordinary blob video is a file the page already holds, while
-    // an MSE stream is one being assembled from segments fetched elsewhere. The
-    // row exists to say so — neither MPV nor the downloader can open a blob url,
-    // so the stream itself has to be picked up from an m3u8 or mpd row.
+    // an MSE stream is one being assembled from segments fetched elsewhere. Nothing
+    // outside the page can open a blob url, so the row hands over the page instead,
+    // which yt-dlp knows how to read on the sites it supports.
     function checkMediaSource(v, blobUrl) {
         const ref = mseObjectUrls.get(blobUrl);
         const mediaSource = ref && ref.deref();
@@ -917,13 +1004,17 @@
             return;
         }
 
+        // Taken now: a single-page app has moved on to another url by the next video.
+        const pageUrl = location.href;
         listIframeOnce();
         showVideo({
             type: "mse",
             url,
             label: [...codecs].join(", "),
-            title: `${blobUrl}\nMedia Source stream — segments are fetched separately, look for an m3u8 or mpd row`,
-            duration: formatDuration(v.duration)
+            title: `${blobUrl}\nMedia Source stream: MPV and download open the page ${pageUrl} through yt-dlp. An m3u8 or mpd row works on more sites.`,
+            duration: formatDuration(v.duration),
+            mpvTarget: pageUrl,
+            download: () => downloadPage(pageUrl)
         });
     }
 
@@ -954,9 +1045,7 @@
                 type: kind,
                 url: parsed,
                 duration,
-                download: kind === "m3u8" ? async function () {
-                    mgmapi.openInTab(downloaderUrl(parsed.href, await getTopTitle()));
-                } : null
+                download: () => downloadStream(parsed.href, kind)
             });
         } catch {
             // Ignore malformed manifests and allow the next response to retry.
@@ -970,9 +1059,10 @@
         duration,
         download,
         label,
-        title
+        title,
+        mpvTarget = /^https?:$/.test(url.protocol) ? url.href : null
     }) {
-        if (rows.has(url.href)) return;
+        if (disabled || rows.has(url.href)) return;
 
         const div = document.createElement("div");
         div.className = "m3u8-item";
@@ -1010,15 +1100,15 @@
         div.append(typeLabel, link, durationLabel);
 
         // A real anchor rather than a click handler: the browser hands mpv:// to the
-        // protocol handler itself, and the url stays visible and copyable. A blob
-        // url is the one thing MPV cannot be handed, so an MSE row carries no
-        // button rather than one that opens an empty player.
-        if (url.protocol === "http:" || url.protocol === "https:") {
+        // protocol handler itself, and the url stays visible and copyable.
+        if (mpvTarget) {
             const mpvBtn = document.createElement("a");
             mpvBtn.className = "mpv-btn";
-            mpvBtn.href = mpvUrl(url.href);
+            mpvBtn.href = handlerUrl("play", mpvTarget);
             mpvBtn.textContent = "MPV";
-            mpvBtn.title = "Play in MPV (sends the page as Referer)";
+            mpvBtn.title = mpvTarget === url.href
+                ? "Play in MPV (sends the page as Referer)"
+                : "Play this page in MPV through yt-dlp";
             div.append(mpvBtn);
         }
 

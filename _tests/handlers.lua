@@ -1,5 +1,5 @@
 -- No player or downloader is launched. Record the arguments passed by the hook.
-local platform, action, link, expected, referrer = unpack(arg)
+local platform, action, link, expected, referrer, output = unpack(arg)
 local props = {platform = platform, ['stream-open-filename'] = link}
 local hook, argv, quit
 mp = {
@@ -40,6 +40,11 @@ if action == 'ytdl' or action == 'ytdla' then
     assert(quit and argv[1] == 'yt-dlp')
     assert(argv[#argv - 1] == '--' and argv[#argv] == expected)
     assert((argv[#argv - 2] == '--extract-audio') == (action == 'ytdla'))
+    local function after(flag)
+        for i, value in ipairs(argv) do if value == flag then return argv[i + 1] end end
+    end
+    assert(after('--add-headers') == 'Referer:' .. referrer)
+    assert(after('-o') == output)
 else
     assert(not argv and not quit)
     assert(props['stream-open-filename'] == expected)
