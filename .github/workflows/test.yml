@@ -14,7 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Two commits: the version check compares with the first parent.
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-node@v6
         with:
@@ -25,6 +28,10 @@ jobs:
           status=0
           for f in userscript/*.js user.js; do node --check "$f" || status=1; done
           exit $status
+
+      # On a pull request HEAD is the merge commit, so HEAD^ is the target branch.
+      - name: Userscript metadata
+        run: node tools/check-userscripts.cjs HEAD^
 
       # LuaJIT is what mpv embeds, so this is the parser the script meets there.
       - name: Lua syntax

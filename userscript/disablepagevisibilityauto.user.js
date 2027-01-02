@@ -5,108 +5,85 @@
 // @run-at      document-start
 // @grant       GM_getValue
 // @grant       GM_setValue
-// @grant       GM_addStyle
 // @grant       GM_registerMenuCommand
-// @version     1.1
+// @grant       GM_unregisterMenuCommand
+// @version     1.2
 // @author      -
-// @description 10/4/2023, 5:07:06 PM
+// @description Keep a page from noticing that its tab is hidden or unfocused, with an auto-apply switch per site.
+// @description:vi Không cho trang biết bạn đã chuyển tab hay rời cửa sổ, bật tự động theo từng trang.
+// @homepageURL https://github.com/KenShinNguyen/FirefoxTweaksVN
+// @supportURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/issues
+// @downloadURL https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/disablepagevisibilityauto.user.js
+// @updateURL   https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/disablepagevisibilityauto.user.js
 // ==/UserScript==
 
-var defaultvalue = 'none';
-var name = 'PreventPageVisibilityAuto';
-var prefix = "autoinject" + name;
-var value = GM_getValue("value" + name + document.domain, defaultvalue);
-console.log(value);
-var injectedStatus = false;
-var hostarray = [];
+(() => {
+  'use strict';
 
-function inject() {
-    //if (window.self !== window.top) return; // Not in frames
-    if (injectedStatus !== false) return; // Not if already injected
-let events_to_block = [
-  "visibilitychange",
-  "webkitvisibilitychange",
-  "mozvisibilitychange",
-  "hasFocus",
-  "blur",
-  "focus",
-  "mouseleave"
-]
-for (event_name of events_to_block) {
-  document.addEventListener(event_name, function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-  }, true);
-}
+  const NAME = 'PreventPageVisibilityAuto';
+  const HOSTS_KEY = 'autoinject' + NAME; // Same key as 1.1, so saved sites carry over.
+  const host = location.hostname;
 
-for (event_name of events_to_block) {
-  window.addEventListener(event_name, function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-  }, true);
-}
+  let injected = false;
 
-document.hasFocus = function () { return true; };
-document["onvisibilitychange"] = null;
-Object.defineProperty(document, "visibilityState", { value: "visible" });
-Object.defineProperty(document, "hidden", { value: false });
-Object.defineProperty(document, "mozHidden", { value: false });
-Object.defineProperty(document, "webkitHidden", { value: false });
-Object.defineProperty(document, "webkitVisibilityState", { value: "visible" });
-    injectedStatus = true;
-}
-
-function addHost() {
-    hostarray.push(location.hostname);
-    GM_setValue(prefix, JSON.stringify(hostarray));
-    if (injectedStatus == false) inject;
-}
-
-function set() {
-    var val = window.prompt("Enter " + name + document.domain + " value", defaultvalue);
-    val = parseInt(val);
-    if (val == undefined) {
-        return false;
+  function readHosts() {
+    try {
+      const hosts = JSON.parse(GM_getValue(HOSTS_KEY, '[]'));
+      return Array.isArray(hosts) ? hosts : [];
+    } catch {
+      return [];
     }
-    GM_setValue("value" + name + document.domain, val);
-}
+  }
 
-function plus() {
-    var value = GM_getValue("value" + name + document.domain, defaultvalue);
-    GM_setValue("value" + name + document.domain, value + 1);
-}
+  // The same event names also fire on form fields and hover menus, which must keep working.
+  // Only the ones that say "the user left the page" are swallowed.
+  function isPageTarget(event) {
+    const { target } = event;
+    if (target === window || target === document) return true;
+    return event.type === 'mouseleave' && (target === document.documentElement || target === document.body);
+  }
 
-function minus() {
-    var value = GM_getValue("value" + name + document.domain, defaultvalue);
-    GM_setValue("value" + name + document.domain, value - 1);
-}
+  function block(event) {
+    if (!isPageTarget(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
 
-function removeHost() {
-    var index = hostarray.indexOf(location.hostname);
-    if (index > -1) {
-        hostarray.splice(index, 1);
-        GM_setValue(prefix, JSON.stringify(hostarray));
+  function inject() {
+    if (injected) return;
+    injected = true;
+    // Capture on the window runs before every listener further down.
+    for (const type of ['visibilitychange', 'webkitvisibilitychange', 'mozvisibilitychange', 'blur', 'focus', 'mouseleave']) {
+      window.addEventListener(type, block, true);
     }
-}
-// This should work in Violentmonkey and Tampermonkey, but unfortunately not Greasemonkey.
-try {
-    hostarray = JSON.parse(GM_getValue(prefix, "[]"));
-    if (typeof (value) == 'number') {
-        GM_registerMenuCommand("+", plus);
-        GM_registerMenuCommand("-", minus);
-    }
-    GM_registerMenuCommand("Set " + name, set);
-    if (hostarray.includes(location.hostname)) {
-        inject();
-        injectedStatus = true;
-        GM_registerMenuCommand("Stop Auto-Injecting " + name, removeHost);
-    } else {
-        GM_registerMenuCommand("Inject " + name, inject);
-        GM_registerMenuCommand("Auto-Inject on " + location.hostname, addHost);
-    }
-} catch (err) {
-    console.log("Error adding Inject menu items: " + name);
-    console.log(err);
-}
+    document.hasFocus = () => true;
+    document.onvisibilitychange = null;
+    const values = {
+      visibilityState: 'visible', hidden: false, mozHidden: false, webkitHidden: false, webkitVisibilityState: 'visible'
+    };
+    for (const [key, value] of Object.entries(values)) Object.defineProperty(document, key, { value });
+  }
+
+  function toggleHost() {
+    // Read again: another tab may have changed the list since this page loaded.
+    const hosts = readHosts();
+    const enable = !hosts.includes(host);
+    GM_setValue(HOSTS_KEY, JSON.stringify(enable ? [...hosts, host] : hosts.filter(item => item !== host)));
+    if (enable) inject();
+    refreshMenu();
+  }
+
+  const menuIds = [];
+
+  function refreshMenu() {
+    if (menuIds.length && typeof GM_unregisterMenuCommand !== 'function') return;
+    for (const id of menuIds.splice(0)) GM_unregisterMenuCommand(id);
+    menuIds.push(GM_registerMenuCommand('Inject ' + NAME, inject));
+    menuIds.push(GM_registerMenuCommand(
+      (readHosts().includes(host) ? 'Stop Auto-Injecting on ' : 'Auto-Inject on ') + host, toggleHost
+    ));
+  }
+
+  if (readHosts().includes(host)) inject();
+  refreshMenu();
+})();

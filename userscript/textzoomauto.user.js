@@ -6,75 +6,85 @@
 // @grant       GM_setValue
 // @grant       GM_addStyle
 // @grant       GM_registerMenuCommand
-// @version     1.1
+// @grant       GM_unregisterMenuCommand
+// @version     1.2
 // @author      -
-// @description 10/4/2023, 5:07:06 PM
+// @description Force one font size on a page, with a size and an auto-apply switch per site.
+// @description:vi Ép một cỡ chữ cho cả trang, nhớ cỡ chữ và tự áp dụng theo từng trang.
+// @homepageURL https://github.com/KenShinNguyen/FirefoxTweaksVN
+// @supportURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/issues
+// @downloadURL https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/textzoomauto.user.js
+// @updateURL   https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/textzoomauto.user.js
 // ==/UserScript==
 
-var defaultvalue = 20;
-var name = 'TextZoomAuto';
-var prefix = "autoinject" + name;
-var value = GM_getValue("value" + name + document.domain, defaultvalue);
-console.log(value);
-var injectedStatus = false;
-var hostarray = [];
+(() => {
+  'use strict';
 
-function inject() {
-    //if (window.self !== window.top) return; // Not in frames
-    if (injectedStatus !== false) return; // Not if already injected
-    GM_addStyle('* {font-size:' + value + 'px!important;}');
-    injectedStatus = true;
-}
+  const NAME = 'TextZoomAuto';
+  const DEFAULT_SIZE = 20;
+  // Same keys as 1.1, so sizes and sites saved by it carry over.
+  const SIZE_KEY = 'value' + NAME + document.domain;
+  const HOSTS_KEY = 'autoinject' + NAME;
+  const host = location.hostname;
 
-function addHost() {
-    hostarray.push(location.hostname);
-    GM_setValue(prefix, JSON.stringify(hostarray));
-    if (injectedStatus == false) inject;
-}
+  let style = null;
 
-function set() {
-    var val = window.prompt("Enter " + name + document.domain + " value", defaultvalue);
-    val = parseInt(val);
-    if (val == undefined) {
-        return false;
+  // 1.1 could store NaN, which must not reach the stylesheet.
+  const isSize = size => Number.isFinite(size) && size > 0;
+
+  function readSize() {
+    const size = GM_getValue(SIZE_KEY, DEFAULT_SIZE);
+    return isSize(size) ? size : DEFAULT_SIZE;
+  }
+
+  function readHosts() {
+    try {
+      const hosts = JSON.parse(GM_getValue(HOSTS_KEY, '[]'));
+      return Array.isArray(hosts) ? hosts : [];
+    } catch {
+      return [];
     }
-    GM_setValue("value" + name + document.domain, val);
-}
+  }
 
-function plus() {
-    var value = GM_getValue("value" + name + document.domain, defaultvalue);
-    GM_setValue("value" + name + document.domain, value + 1);
-}
+  function apply() {
+    const css = '* {font-size:' + readSize() + 'px!important;}';
+    if (style?.isConnected) style.textContent = css;
+    else style = GM_addStyle(css);
+  }
 
-function minus() {
-    var value = GM_getValue("value" + name + document.domain, defaultvalue);
-    GM_setValue("value" + name + document.domain, value - 1);
-}
+  function saveSize(size) {
+    if (!isSize(size)) return;
+    GM_setValue(SIZE_KEY, size);
+    if (style) apply();
+  }
 
-function removeHost() {
-    var index = hostarray.indexOf(location.hostname);
-    if (index > -1) {
-        hostarray.splice(index, 1);
-        GM_setValue(prefix, JSON.stringify(hostarray));
-    }
-}
-// This should work in Violentmonkey and Tampermonkey, but unfortunately not Greasemonkey.
-try {
-    hostarray = JSON.parse(GM_getValue(prefix, "[]"));
-    if (typeof (value) == 'number') {
-        GM_registerMenuCommand("+", plus);
-        GM_registerMenuCommand("-", minus);
-    }
-    GM_registerMenuCommand("Set " + name, set);
-    if (hostarray.includes(location.hostname)) {
-        inject();
-        injectedStatus = true;
-        GM_registerMenuCommand("Stop Auto-Injecting " + name, removeHost);
-    } else {
-        GM_registerMenuCommand("Inject " + name, inject);
-        GM_registerMenuCommand("Auto-Inject on " + location.hostname, addHost);
-    }
-} catch (err) {
-    console.log("Error adding Inject menu items: " + name);
-    console.log(err);
-}
+  function promptSize() {
+    const answer = window.prompt('Font size (px) for ' + host, readSize());
+    if (answer !== null) saveSize(parseInt(answer, 10));
+  }
+
+  function toggleHost() {
+    // Read again: another tab may have changed the list since this page loaded.
+    const hosts = readHosts();
+    const enable = !hosts.includes(host);
+    GM_setValue(HOSTS_KEY, JSON.stringify(enable ? [...hosts, host] : hosts.filter(item => item !== host)));
+    if (enable) apply();
+    refreshMenu();
+  }
+
+  const menuIds = [];
+
+  function refreshMenu() {
+    if (menuIds.length && typeof GM_unregisterMenuCommand !== 'function') return;
+    for (const id of menuIds.splice(0)) GM_unregisterMenuCommand(id);
+    const add = (label, handler) => menuIds.push(GM_registerMenuCommand(label, handler));
+    add('+', () => saveSize(readSize() + 1));
+    add('-', () => saveSize(readSize() - 1));
+    add('Set ' + NAME, promptSize);
+    add('Inject ' + NAME, apply);
+    add((readHosts().includes(host) ? 'Stop Auto-Injecting on ' : 'Auto-Inject on ') + host, toggleHost);
+  }
+
+  if (readHosts().includes(host)) apply();
+  refreshMenu();
+})();

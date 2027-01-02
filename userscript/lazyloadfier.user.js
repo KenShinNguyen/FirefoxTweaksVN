@@ -3,10 +3,15 @@
 // @namespace   Lazyloadfier Userscript - Violentmonkey Scripts
 // @match       *://*/*
 // @grant       none
-// @version     1.0
+// @version     1.1
 // @run-at      document-start
 // @author      -
-// @description 9/8/2023, 1:42:06 AM
+// @description Delay images, media and frames until they scroll into view.
+// @description:vi Hoãn tải ảnh, video và iframe cho tới khi cuộn tới.
+// @homepageURL https://github.com/KenShinNguyen/FirefoxTweaksVN
+// @supportURL  https://github.com/KenShinNguyen/FirefoxTweaksVN/issues
+// @downloadURL https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js
+// @updateURL   https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js
 // ==/UserScript==
 
 /* global document, addEventListener, MutationObserver, IntersectionObserver, innerHeight, innerWidth, setTimeout, clearTimeout */
