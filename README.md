@@ -37,7 +37,7 @@ Nếu đã cài một script từ trước mà trình quản lý không báo b�
 | [Lazyloadfier](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/lazyloadfier.user.js) | Hoãn tải video, âm thanh và ảnh do trang chèn thêm cho tới khi cuộn tới gần |
 | [Toggle Fullscreen Button](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/fullscreenbuttonmobile.user.js) | Chạm ba lần hoặc chạm ba ngón để bật/tắt toàn màn hình |
 | [Fullscreen Hotkey Mobile YouTube](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/mobileyoutubefullscreenhotkey.user.js) | Phím F bật/tắt toàn màn hình trên m.youtube.com |
-| [Bypass All Shortlinks](https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/skipads.user.js) | Bỏ qua trang rút gọn link. Cập nhật từ Greasy Fork |
+| [Bypass All Shortlinks](https://greasyfork.org/scripts/431691) | Bỏ qua trang rút gọn link. Script của Bloggerpemula, cài và cập nhật từ Greasy Fork; chạy trên hầu hết mọi trang, kể cả YouTube |
 
 Khi sửa một script, hãy tăng `@version`. CI chạy `node tools/check-userscripts.cjs` và báo lỗi nếu quên.
 

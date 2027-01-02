@@ -10,7 +10,6 @@ const RAW = 'https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/mai
 const REQUIRED = ['name', 'namespace', 'version', 'description'];
 // Script không tự cập nhật từ repo này, kèm lý do.
 const OTHER_SOURCE = {
-  'skipads.user.js': 'bản sao của Greasy Fork, cập nhật từ đó',
   'youtubejsenginetamer.user.js': 'cố ý không khai báo nguồn cập nhật, xem đầu tệp'
 };
 
