@@ -9,7 +9,7 @@
 // @author              冻猫, ryomahan
 // @include             *
 // @exclude             *www.w3school.com.cn*
-// @version             13.2
+// @version             13.3
 // @run-at              document-end
 // @grant               GM_getValue
 // @grant               GM_setValue
@@ -763,7 +763,6 @@ video[data-mvi-fill]${STRONG} {width:100vw !important;height:100vh !important;}
   // ---------------------------------------------------------------- Hình trong hình
 
   const requestPip = async (video) => {
-    if (!video?.requestPictureInPicture) return
     try {
       await video.requestPictureInPicture()
     } catch (err) {
@@ -784,7 +783,8 @@ video[data-mvi-fill]${STRONG} {width:100vw !important;height:100vh !important;}
       return true
     }
     const video = gv.video?.isConnected ? gv.video : largestVideo(gv.player)
-    if (!video) return false
+    // Trình duyệt không có PiP: nhả phím lại cho trang
+    if (!video?.requestPictureInPicture) return false
     requestPip(video)
     return true
   }
