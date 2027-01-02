@@ -1,13 +1,18 @@
 // ==UserScript==
 // @name              InstantPage Super Lite
 // @namespace         Need4Speed
-// @version           1.4.6
+// @version           1.4.7
 // @author            -
 // @match             *://*/*
 // @noframes
 // @run-at            document-idle
 // @grant             none
-// @description Preload/Prefetch page on hovering.
+// @description       Preload/Prefetch page on hovering.
+// @description:vi    Tải trước trang khi rê chuột lên link, để bấm vào là mở nhanh hơn.
+// @homepageURL       https://github.com/KenShinNguyen/FirefoxTweaksVN
+// @supportURL        https://github.com/KenShinNguyen/FirefoxTweaksVN/issues
+// @downloadURL       https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/instantpagesuperlite.user.js
+// @updateURL         https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/instantpagesuperlite.user.js
 // ==/UserScript==
 
 var EXCLUDE = new RegExp(/login|logout|register|signin|signup|signout|pay|create|edit|download|del|reset|submit|doubleclick|googleads|exit|unread/);
@@ -65,8 +70,9 @@ function h(t) {
 }
 
 function m(o) {
-  if (o.href.match(EXCLUDE)) {return}
-	if (o && o.href && (!n || "instant" in o.dataset)) {
+	// No link under the pointer, or an SVG link, whose href is not a string.
+	if (!o || typeof o.href !== "string" || EXCLUDE.test(o.href)) return;
+	if (o.href && (!n || "instant" in o.dataset)) {
 		if (o.origin != location.origin) {
 			if (!(e || "instant" in o.dataset) || !a) return
 		}
