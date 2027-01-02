@@ -7,7 +7,8 @@
 // @grant       GM_setValue
 // @grant       GM_registerMenuCommand
 // @grant       GM_unregisterMenuCommand
-// @version     1.2
+// @grant       unsafeWindow
+// @version     1.3
 // @author      -
 // @description Keep a page from noticing that its tab is hidden or unfocused, with an auto-apply switch per site.
 // @description:vi Không cho trang biết bạn đã chuyển tab hay rời cửa sổ, bật tự động theo từng trang.
@@ -24,6 +25,10 @@
   const HOSTS_KEY = 'autoinject' + NAME; // Same key as 1.1, so saved sites carry over.
   const host = location.hostname;
 
+  // A manager may run this in a sandbox, where changes to `document` stay invisible to the page.
+  const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+  const toPage = fn => typeof exportFunction === 'function' ? exportFunction(fn, page) : fn;
+
   let injected = false;
 
   function readHosts() {
@@ -39,7 +44,8 @@
   // Only the ones that say "the user left the page" are swallowed.
   function isPageTarget(event) {
     const { target } = event;
-    if (target === window || target === document) return true;
+    // Not compared with `window`: a manager hands scripts a wrapper that is never the event target.
+    if (!('nodeType' in target) || target === document) return true;
     return event.type === 'mouseleave' && (target === document.documentElement || target === document.body);
   }
 
@@ -56,12 +62,12 @@
     for (const type of ['visibilitychange', 'webkitvisibilitychange', 'mozvisibilitychange', 'blur', 'focus', 'mouseleave']) {
       window.addEventListener(type, block, true);
     }
-    document.hasFocus = () => true;
-    document.onvisibilitychange = null;
+    page.document.hasFocus = toPage(() => true);
+    page.document.onvisibilitychange = null;
     const values = {
       visibilityState: 'visible', hidden: false, mozHidden: false, webkitHidden: false, webkitVisibilityState: 'visible'
     };
-    for (const [key, value] of Object.entries(values)) Object.defineProperty(document, key, { value });
+    for (const [key, value] of Object.entries(values)) Object.defineProperty(page.document, key, { value });
   }
 
   function toggleHost() {

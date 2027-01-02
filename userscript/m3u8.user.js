@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MPV-M3U8 Video Detector and Downloader
 // @name:en      MPV-M3U8 Video Detector and Downloader
-// @version      1.10.0
+// @version      1.10.1
 // @description     Detect m3u8/DASH playlists, Media Source streams and plain videos on any page. Detected links show up in a draggable panel: click a link to copy it, MPV to play it with the page as Referer, or the arrow to download it with yt-dlp. The menu can turn it off per site.
 // @description:vi  Nhận diện HLS, DASH, Media Source và video. Sao chép liên kết, mở bằng MPV hoặc tải bằng yt-dlp từ bảng nổi. Tắt được theo từng trang.
 // @icon         https://tools.thatwind.com/favicon.png
@@ -145,65 +145,78 @@
         }
     };
 
+    // On a page whose CSP blocks injected scripts, a manager in Firefox runs this in a
+    // sandbox of its own. The page may not touch anything made there: a plain function
+    // put in place of fetch or XMLHttpRequest throws "Permission denied" at its first
+    // call and takes the whole page down. These two hand functions and data over
+    // properly, and change nothing when the script runs inside the page. For the same
+    // reason the page's functions are called with Reflect.apply: their own .apply would
+    // have the page read an argument list it has no access to.
+    const toPage = fn => typeof exportFunction === "function" ? exportFunction(fn, unsafeWindow) : fn;
+    const copyToPage = value => typeof cloneInto === "function" ? cloneInto(value, unsafeWindow) : value;
+    // A sandbox without exportFunction can only break the page, so it gets no hooks.
+    const canHook = typeof exportFunction === "function" || !("wrappedJSObject" in window);
+
     if (location.origin === "https://tools.thatwind.com" && /^\/tool\/m3u8downloader\/?$/.test(location.pathname)) {
         mgmapi.addStyle("#userscript-tip{display:none !important;}");
 
         // 对请求做代理
         // Proxy requests the downloader page cannot make itself (CORS).
+        if (!canHook) return;
         const _fetch = unsafeWindow.fetch;
-        unsafeWindow.fetch = async function (...args) {
-            try {
-                let response = await _fetch(...args);
-                if (!response.ok) throw new Error(response.status);
-                return response;
-            } catch (e) {
+        // Everything the page gets back, the promise included, has to be the page's own.
+        const pageError = message => new unsafeWindow.Error(String(message));
+        unsafeWindow.fetch = toPage(function (...args) {
+            return new unsafeWindow.Promise(toPage((resolve, reject) => {
+                Reflect.apply(_fetch, unsafeWindow, args).then(toPage(response => {
+                    if (response.ok) resolve(response);
+                    else proxy(pageError(response.status));
+                }), toPage(proxy));
+
                 // 失败请求使用代理
-                if (args.length === 1 && typeof args[0] === "string") {
+                function proxy(e) {
+                    if (args.length !== 1 || typeof args[0] !== "string") return reject(e);
                     const target = new URL(args[0], location.href);
-                    if (!/^https?:$/.test(target.protocol)) throw e;
-                    return await new Promise((resolve, reject) => {
-                        let referer = new URLSearchParams(location.hash.slice(1)).get("referer");
-                        let headers = {};
-                        if (referer) {
-                            try {
-                                referer = new URL(referer);
-                                headers = {
-                                    "origin": referer.origin,
-                                    "referer": referer.href
-                                };
-                            } catch {
-                                // Malformed referer in the hash: send the request without it.
-                            }
+                    if (!/^https?:$/.test(target.protocol)) return reject(e);
+                    let referer = new URLSearchParams(location.hash.slice(1)).get("referer");
+                    let headers = {};
+                    if (referer) {
+                        try {
+                            referer = new URL(referer);
+                            headers = {
+                                "origin": referer.origin,
+                                "referer": referer.href
+                            };
+                        } catch {
+                            // Malformed referer in the hash: send the request without it.
                         }
-                        mgmapi.xmlHttpRequest({
-                            method: "GET",
-                            url: target.href,
-                            responseType: 'arraybuffer',
-                            headers,
-                            onload(r) {
-                                try {
-                                    const headers = new Headers();
-                                    for (const line of (r.responseHeaders || "").split(/\r?\n/)) {
-                                        const split = line.indexOf(":");
-                                        if (split > 0) headers.append(line.slice(0, split), line.slice(split + 1).trim());
-                                    }
-                                    // GM returns bytes for arraybuffer, even for text playlists.
-                                    const body = [204, 205, 304].includes(r.status) ? null : r.response;
-                                    resolve(new Response(body, { status: r.status, headers }));
-                                } catch (error) {
-                                    reject(error);
+                    }
+                    mgmapi.xmlHttpRequest({
+                        method: "GET",
+                        url: target.href,
+                        responseType: 'arraybuffer',
+                        headers,
+                        onload(r) {
+                            try {
+                                const headers = [];
+                                for (const line of (r.responseHeaders || "").split(/\r?\n/)) {
+                                    const split = line.indexOf(":");
+                                    if (split > 0) headers.push([line.slice(0, split), line.slice(split + 1).trim()]);
                                 }
-                            },
-                            onerror: () => reject(new Error("Playlist request failed")),
-                            onabort: () => reject(new Error("Playlist request aborted")),
-                            ontimeout: () => reject(new Error("Playlist request timed out"))
-                        });
+                                // GM returns bytes for arraybuffer, even for text playlists.
+                                const body = [204, 205, 304].includes(r.status) ? null : copyToPage(r.response);
+                                resolve(new unsafeWindow.Response(body, copyToPage({ status: r.status, headers })));
+                            } catch (error) {
+                                reject(pageError(error));
+                            }
+                        },
+                        onerror: () => reject(pageError("Playlist request failed")),
+                        onabort: () => reject(pageError("Playlist request aborted")),
+                        ontimeout: () => reject(pageError("Playlist request timed out"))
                     });
-                } else {
-                    throw e;
                 }
-            }
-        }
+            }));
+        });
 
         return;
     }
@@ -752,21 +765,19 @@
         barBtn.addEventListener("lostpointercapture", () => { drag = null; });
     })();
 
-    {
+    if (canHook) {
         // 请求检测 / request detection
         // Overriding fetch outright is risky and slow, so it is limited to socolive.
         if (location.href.includes("socolive")) {
             const _socoFetch = unsafeWindow.fetch;
-            unsafeWindow.fetch = new Proxy(_socoFetch, {
-                apply: function (target, thisArg, args) {
-                    try {
-                        const url = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url);
-                        if (url && url.includes(".flv")) doStream({ url, kind: "flv" });
-                    } catch {
-                        // Detection must never break the page's own fetch.
-                    }
-                    return Reflect.apply(target, thisArg, args);
+            unsafeWindow.fetch = toPage(function (...args) {
+                try {
+                    const url = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url);
+                    if (url && url.includes(".flv")) doStream({ url, kind: "flv" });
+                } catch {
+                    // Detection must never break the page's own fetch.
                 }
+                return Reflect.apply(_socoFetch, this, args);
             });
         }
 
@@ -779,8 +790,8 @@
                 // Skip media chunks without decoding the entire buffer.
                 if (body.byteLength > maxManifestBytes) return;
                 const decoder = new TextDecoder();
-                const head = new Uint8Array(body, 0, Math.min(512, body.byteLength));
-                if (!sniffContent(decoder.decode(head))) return;
+                // slice() rather than a view: a view on a page's buffer cannot be made from a sandbox.
+                if (!sniffContent(decoder.decode(body.slice(0, 512)))) return;
                 body = decoder.decode(body);
             }
             const kind = sniffContent(body);
@@ -791,47 +802,51 @@
             // Only materialize likely playlists, never arbitrary media blobs.
             if (!blob || !url || rows.has(url) || blob.size > maxManifestBytes) return;
             if (!sniffUrl(url) && !/mpegurl|dash\+xml/i.test(blob.type)) return;
-            blob.text().then(text => inspect(url, text)).catch(() => {});
+            // Not blob.text(): on a page's blob that gives a promise a sandbox cannot wait for.
+            new Response(blob).text().then(text => inspect(url, text)).catch(() => {});
         }
 
         for (const method of ["text", "arrayBuffer", "blob"]) {
             const original = unsafeWindow.Response.prototype[method];
-            unsafeWindow.Response.prototype[method] = function (...args) {
-                const result = original.apply(this, args);
+            unsafeWindow.Response.prototype[method] = toPage(function (...args) {
+                const result = Reflect.apply(original, this, args);
                 if (this.ok && this.url) {
-                    result.then(body => {
+                    result.then(toPage(body => {
                         try {
                             if (method === "blob") inspectBlob(this.url, body);
                             else inspect(this.url, body);
                         } catch { /* Keep player reads independent. */ }
-                    }, () => {});
+                    }), toPage(() => {}));
                 }
                 return result;
-            };
+            });
         }
 
         const watched = new WeakSet();
         const open = unsafeWindow.XMLHttpRequest.prototype.open;
-        unsafeWindow.XMLHttpRequest.prototype.open = function (...args) {
-            const result = open.apply(this, args);
+        unsafeWindow.XMLHttpRequest.prototype.open = toPage(function (...args) {
+            const result = Reflect.apply(open, this, args);
             // An XHR can be opened repeatedly. Read the final URL after redirects.
             if (!watched.has(this)) {
                 watched.add(this);
                 this.addEventListener("load", function () {
                     try {
-                        if (this.status < 200 || this.status >= 300) return;
-                        if (["", "text", "arraybuffer"].includes(this.responseType)) {
-                            inspect(this.responseURL, this.response);
-                        } else if (this.responseType === "blob") {
-                            inspectBlob(this.responseURL, this.response);
-                        } else if (this.responseType === "document" && this.response?.documentElement?.localName === "MPD") {
-                            inspect(this.responseURL, new XMLSerializer().serializeToString(this.response));
+                        // The browser builds the response for whoever reads it first. Read through
+                        // the page's own object, or a sandbox would keep the page from its data.
+                        const xhr = this.wrappedJSObject ?? this;
+                        if (xhr.status < 200 || xhr.status >= 300) return;
+                        if (["", "text", "arraybuffer"].includes(xhr.responseType)) {
+                            inspect(xhr.responseURL, xhr.response);
+                        } else if (xhr.responseType === "blob") {
+                            inspectBlob(xhr.responseURL, xhr.response);
+                        } else if (xhr.responseType === "document" && xhr.response?.documentElement?.localName === "MPD") {
+                            inspect(xhr.responseURL, new XMLSerializer().serializeToString(xhr.response));
                         }
                     } catch { /* Detection must not affect the player. */ }
                 });
             }
             return result;
-        };
+        });
 
         // MSE 检测 / Media Source detection.
         // Segments the player appends by hand never pass through a url the panel
@@ -842,7 +857,7 @@
         for (const Ctor of mediaSourceCtors) {
             const _addSourceBuffer = Ctor.prototype.addSourceBuffer;
             if (typeof _addSourceBuffer !== "function") continue;
-            Ctor.prototype.addSourceBuffer = function (mime) {
+            Ctor.prototype.addSourceBuffer = toPage(function (mime) {
                 try {
                     let codecs = mseCodecs.get(this);
                     if (!codecs) mseCodecs.set(this, codecs = new Set());
@@ -850,16 +865,16 @@
                 } catch {
                     // Detection must never break the page's own player.
                 }
-                return _addSourceBuffer.apply(this, arguments);
-            };
+                return Reflect.apply(_addSourceBuffer, this, arguments);
+            });
         }
 
         // Pages mint object urls for images and downloads too, so only the ones
         // wrapping a MediaSource are recorded.
         if (mediaSourceCtors.length && unsafeWindow.URL && typeof unsafeWindow.URL.createObjectURL === "function") {
             const _createObjectURL = unsafeWindow.URL.createObjectURL;
-            unsafeWindow.URL.createObjectURL = function (obj) {
-                const objectUrl = _createObjectURL.apply(this, arguments);
+            unsafeWindow.URL.createObjectURL = toPage(function (obj) {
+                const objectUrl = Reflect.apply(_createObjectURL, this, arguments);
                 try {
                     if (mediaSourceCtors.some(Ctor => obj instanceof Ctor)) {
                         mseObjectUrls.set(objectUrl, new WeakRef(obj));
@@ -868,23 +883,23 @@
                     // Never let bookkeeping fail the page's createObjectURL call.
                 }
                 return objectUrl;
-            };
+            });
 
             const _revokeObjectURL = unsafeWindow.URL.revokeObjectURL;
             if (typeof _revokeObjectURL === "function") {
-                unsafeWindow.URL.revokeObjectURL = function (objectUrl) {
+                unsafeWindow.URL.revokeObjectURL = toPage(function (objectUrl) {
                     try {
                         mseObjectUrls.delete(objectUrl);
                     } catch { }
-                    return _revokeObjectURL.apply(this, arguments);
-                };
+                    return Reflect.apply(_revokeObjectURL, this, arguments);
+                });
             }
         }
 
-        // 检查纯视频 / watch for plain <video> elements
-        watchMedia();
-
     }
+
+    // 检查纯视频 / watch for plain <video> elements
+    watchMedia();
 
     // Videos used to be found by re-querying the whole document every second,
     // which costs the same on a page that never gains a video as on one that
