@@ -30,7 +30,7 @@ function setup(file, { stored = {}, answer = null } = {}) {
     video: { requestFullscreen() { calls.push('enter'); } },
     addEventListener: on('document')
   };
-  const window = { addEventListener: on('window'), prompt: () => answer };
+  const window = { document, addEventListener: on('window'), prompt: () => answer };
   const context = vm.createContext({
     window, document, location: { hostname: 'a.test', origin: 'https://a.test' },
     setTimeout: fn => { timers.set(++id, fn); return id; },
@@ -83,15 +83,16 @@ test('PreventPageVisibilityAuto: hides leaving the page, leaves form fields and 
   f.click('Auto-Inject');
   assert.equal(f.document.hidden, false);
   assert.equal(f.document.hasFocus(), true);
-  const input = { tagName: 'INPUT' };
+  const input = { nodeType: 1, tagName: 'INPUT' };
   for (const type of ['focus', 'blur', 'mouseleave']) {
     assert.equal(f.emit('window', type, { target: input }).stopped, false, type);
     assert.equal(f.emit('window', type, { target: f.window }).stopped, true, type);
+    assert.equal(f.emit('window', type, { target: { tab: 'window thật, khác window bọc ngoài' } }).stopped, true, type);
   }
   assert.equal(f.emit('window', 'visibilitychange', { target: f.document }).stopped, true);
-  assert.equal(f.emit('window', 'mouseleave', { target: f.document.documentElement }).stopped, true);
+  assert.equal(f.emit('window', 'mouseleave', { target: Object.assign(f.document.documentElement, { nodeType: 1 }) }).stopped, true);
   // An editor iframe makes its own body editable and listens for focus there.
-  assert.equal(f.emit('window', 'focus', { target: f.document.body }).stopped, false);
+  assert.equal(f.emit('window', 'focus', { target: Object.assign(f.document.body, { nodeType: 1 }) }).stopped, false);
 });
 
 test('Fullscreen button: one button, gone after a while and after use', () => {
@@ -141,13 +142,19 @@ test('InstantPage: no link and SVG links are skipped, page links still prefetch'
   // Take the link filter alone: the rest of the script needs a full page to start.
   const body = read('instantpagesuperlite.user.js').match(/^function m\(o\) \{[\s\S]*?^\}/m)[0];
   const eligible = vm.runInNewContext(
-    `let t, e, n, a; const EXCLUDE = /logout/; const location = { origin: 'https://a.test', protocol: 'https:' }; ${body}; m`
+    `let t, e, n, a; ${read('instantpagesuperlite.user.js').match(/^var EXCLUDE = .*$/m)[0]} const location = { origin: 'https://a.test', protocol: 'https:' }; ${body}; m`
   );
   const link = href => ({ href, origin: 'https://a.test', protocol: 'https:', search: '', hash: '', dataset: {} });
   assert.ok(!eligible(null));
   assert.ok(!eligible({ href: { baseVal: '/x' }, dataset: {} }));
   assert.ok(!eligible(link('https://a.test/logout')));
   assert.ok(eligible(link('https://a.test/next')));
+  for (const word of ['next', 'model-3', 'delivery', 'accreditation', 'edition-2', 'designing']) {
+    assert.ok(eligible(link('https://a.test/' + word)), word);
+  }
+  for (const word of ['logout', 'item/del', 'postdel', 'delete-5', 'edit/5', 'editpost', 'cart/pay', 'signin', 'create', 'reset']) {
+    assert.ok(!eligible(link('https://a.test/' + word)), word);
+  }
 });
 
 test('metadata check: versions', () => {

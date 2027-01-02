@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name              InstantPage Super Lite
 // @namespace         Need4Speed
-// @version           1.4.7
+// @version           1.4.8
 // @author            -
 // @match             *://*/*
 // @noframes
@@ -15,7 +15,9 @@
 // @updateURL         https://raw.githubusercontent.com/KenShinNguyen/FirefoxTweaksVN/main/userscript/instantpagesuperlite.user.js
 // ==/UserScript==
 
-var EXCLUDE = new RegExp(/login|logout|register|signin|signup|signout|pay|create|edit|download|del|reset|submit|doubleclick|googleads|exit|unread/);
+// Links that may do something when opened. The lookarounds let ordinary words through:
+// designing, accreditation, edition, editorial, model, delivery.
+var EXCLUDE = /login|logout|register|(?<!de)signin|signup|signout|pay|create|(?<!cr)edit(?!ion|orial)|download|delete|(?<!mo)del(?![a-z])|reset|submit|doubleclick|googleads|exit|unread/;
 
 let t, e, n, o, i, a = null,
 	s = 65,
